@@ -48,7 +48,7 @@ def build_runtime_and_rc(repo: Path, setup_base: Path, out_dir: Path, gen_dir: P
     return out_dir / 'libtotkrt.a', totk_o
 
 
-def build_patch_zip(repo: Path, lib: Path, totk_o: Path, dest_zip: Path, version: str):
+def build_patch_zip(repo: Path, setup_base: Path, lib: Path, totk_o: Path, dest_zip: Path, version: str):
     dest_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dest_zip, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         zf.write(lib, 'libtotkrt.a')
@@ -56,6 +56,13 @@ def build_patch_zip(repo: Path, lib: Path, totk_o: Path, dest_zip: Path, version
         zf.write(repo / 'dkb.ini.example', 'dkb.ini.defaults')
         zf.write(repo / 'runtime' / 'dkb.ico', 'dkb.ico')
         zf.write(repo / 'Jouer_DKB_Natif.bat', 'Jouer_DKB_Natif.bat')
+        fast_upd = repo / 'installer' / 'fast_update.py'
+        if fast_upd.is_file():
+            zf.write(fast_upd, 'fast_update.py')
+        for name in ('totk_xlate.exe', 'totk_xlate.id'):
+            p = setup_base / 'bin' / name
+            if p.is_file():
+                zf.write(p, name)
         zf.writestr('VERSION', version + '\n')
     print(f'Created patch zip: {dest_zip} ({dest_zip.stat().st_size / 1024**2:.1f} MB)')
 
@@ -185,7 +192,7 @@ def main():
 
     safe_ver = args.version.replace('+', '-')
     patch_zip = out / f'dkb-lowspec-patch-v{safe_ver}.zip'
-    build_patch_zip(ROOT, lib, totk_o, patch_zip, args.version)
+    build_patch_zip(ROOT, args.setup_base.resolve(), lib, totk_o, patch_zip, args.version)
 
     stage = out / 'DKB-LowSpec-Setup'
     stage_setup_folder(ROOT, args.setup_base.resolve(), lib, totk_o, stage, args.version, args.update_repo)

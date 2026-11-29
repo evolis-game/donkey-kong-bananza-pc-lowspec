@@ -2827,7 +2827,10 @@ void vk_pipeline_prewarm(void) {
 
     PlatThread *t[64];
     int nt = 0;
-    for (int i = 0; i < cpus && i < 64 && queued; i++)
+    // Cap concurrent Vulkan pipeline compiler threads: 12 parallel builds in AMD/iGPU drivers retain multi-GB private heaps.
+    int max_w = (vk_caps.amd || (vk_ctx() && vk_ctx()->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)) ? 2 : 4;
+    if (max_w > cpus) max_w = cpus;
+    for (int i = 0; i < max_w && i < 64 && queued; i++)
         if ((t[nt] = plat_thread_new(warm_builder, NULL, "pipe prewarm"))) nt++;
     if (!nt) warm_builder(NULL);
     for (int i = 0; i < nt; i++)

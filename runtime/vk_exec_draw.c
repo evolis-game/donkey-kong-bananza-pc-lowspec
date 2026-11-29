@@ -3699,6 +3699,7 @@ static int smaa_bypass_draw(VkExec *ex, uint64_t fs_origin) {
     if (fs_origin == 0x3c050d9686cf358aull || fs_origin == 0x5ea510329f353dbaull) return 1;
     if (fs_origin != 0x1daec4428216177bull) return 0;
     DrawCtx *const dc = DC_OF(ex);
+    if (IN_SLICE(dc)) { vk_exec_par_hazard(); return 0; }
     if (IS_HELPER(dc)) { vk_spec_fail(VK_SPEC_WRITE); return 1; }
     uint64_t hs = ex->tex[NVN_STAGE_FS][0];
     if (!hs) return 0;
@@ -3710,13 +3711,14 @@ static int smaa_bypass_draw(VkExec *ex, uint64_t fs_origin) {
     const VkTexImage *s = vk_texture_by_id(&ex->tex_pool, NVN_HANDLE_TEX(hs), &vs, &hvs);
     if (!s || s->samples > 1 || s->type != VK_IMAGE_TYPE_2D) return 0;
     if (!(s->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) || !(t->img->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return 0;
-    int same = s->format == t->format && s->width == t->width && s->height == t->height;
-    if (!same && (!blit_ok(s->format, 0) || !blit_ok(t->format, 1))) return 0;
+    if ((hvs && ((vs.set_levels && vs.base_level) || (vs.set_layers && vs.min_layer))) || t->level || t->base_layer) return 0;
+    int same = s->format == t->img->format && s->width == t->width && s->height == t->height;
+    if (!same && (!blit_ok(s->format, 0) || !blit_ok(t->img->format, 1))) return 0;
     vk_exec_barrier(ex);
     static int smaa_logged;
     if (!smaa_logged++)
         rt_log("vk_exec: SMAA bypassed (%s %ux%u fmt %d -> %ux%u fmt %d)",
-               same ? "copy" : "blit", s->width, s->height, (int)s->format, t->width, t->height, (int)t->format);
+               same ? "copy" : "blit", s->width, s->height, (int)s->format, t->width, t->height, (int)t->img->format);
     if (s->image != t->image) {
         if (same) {
             VkImageCopy cp = {
@@ -3743,17 +3745,12 @@ static int smaa_bypass_draw(VkExec *ex, uint64_t fs_origin) {
 
 // Per-draw fast bypass for heavy full-screen post passes (SMAA bypass and cubemap mipmap decimation).
 static int post_fx_skip(VkExec *ex) {
-    static int smaa = -1, cube = -1;
+    static int smaa = -1;
     if (smaa < 0) smaa = cfg_int("TOTK_SMAA_BYPASS") > 0;
-    if (cube < 0) cube = cfg_int("TOTK_CUBEMAP_RATE");
-    if ((!smaa && cube <= 1) || !ex->prog) return 0;
+    if (!smaa || !ex->prog) return 0;
     uint64_t fso = stage_origin(DC_OF(ex), ex->prog, NVN_STAGE_FS);
     if (!fso) return 0;
-    if (smaa && smaa_bypass_draw(ex, fso)) return 1;
-    if (cube > 1 && fso == 0xcd628627047f397aull && !IS_HELPER(DC_OF(ex))) {
-        uint64_t f = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
-        if (f >= 120 && (f % (uint64_t)cube) != 0) return 1;
-    }
+    if (smaa_bypass_draw(ex, fso)) return 1;
     return 0;
 }
 
@@ -4055,7 +4052,7 @@ static void op_dispatch(VkExec *ex, const p_dispatch *d) {
     const VkPipeInfo *info = NULL;
     VkPipeline p = vk_pipeline_compute(cs, &info);
     if (!p || !info) return warn_once(W_PIPELINE, "a compute pipeline could not be created: dispatches with it are skipped");
-    vk_exec_barrier(ex);   // ends the pass; earlier writes are visible to the shader
+    vk_exec_dispatch_barrier(ex);   // ends the pass; earlier writes are visible unless cs_barrier=game leaves unordered
     // DLSS's one-time warm-up (vk_dlss.c vk_dlss_warm) records NGX's own work into the command buffer, so it goes before
     // the dispatch's binds, and the bound state is forgotten when it recorded. The replay thread's copy only: a
     // TOTK_REPLAY_PAR helper translating a dispatch leaves it to the replay thread.
@@ -4067,7 +4064,7 @@ static void op_dispatch(VkExec *ex, const p_dispatch *d) {
     bind_resources(ex, info);
     dc->twin_dispatch = 0;
     note_upscaler(ex, cs);
-    int blit = mvk_upscale_blit(ex, cs);
+    int blit = vk_dlss_wanted() ? 0 : mvk_upscale_blit(ex, cs);
     int dlss = blit ? 0 : dlss_upscale(ex, cs);
     if (dlss) vk_exec_draw_new_cb(ex), ex->dirty = VK_EXEC_DIRTY_ALL;   // NGX left its own pipeline, descriptors and state
     if (dlss < 0) {                    // it failed: the game's upscaler runs on its own binds again
@@ -4079,6 +4076,7 @@ static void op_dispatch(VkExec *ex, const p_dispatch *d) {
     }
     if (!blit && !dlss) vkCmdDispatch(ex->cb, (uint32_t)d->x, (uint32_t)d->y, (uint32_t)d->z);
     ex->recorded++;
+    if (!blit && !dlss) vk_exec_note_dispatch(ex);
     // The blit is a transfer write, where what follows expects a compute-shader write: a full barrier makes it visible
     // to every later access (the one before it, vk_exec_barrier above, already covers the transfer reads). DLSS's
     // writes get the same.
@@ -4105,7 +4103,7 @@ static void op_dispatch_ind(VkExec *ex, const p_dispatch_ind *d) {
     const VkPipeInfo *info = NULL;
     VkPipeline p = vk_pipeline_compute(cs, &info);
     if (!p || !info) return warn_once(W_PIPELINE, "a compute pipeline could not be created: dispatches with it are skipped");
-    vk_exec_barrier(ex);
+    vk_exec_barrier_cs(ex);
     VK_MEM_USE(ip);
     bind_pipeline(ex, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     dc->c0_dim[0] = dc->c0_dim[1] = dc->c0_dim[2] = 0;
@@ -4123,6 +4121,7 @@ static void op_dispatch_ind(VkExec *ex, const p_dispatch_ind *d) {
     }
     vkCmdDispatchIndirect(ex->cb, ip.buffer, ip.offset);
     ex->recorded++;
+    vk_exec_note_dispatch(ex);
     note_work(ex, 3, 0);
     vk_mem_count(ip.cls, VK_MUSE_IND, sizeof(VkDispatchIndirectCommand));
     VK_MEM_BOUND(ip);

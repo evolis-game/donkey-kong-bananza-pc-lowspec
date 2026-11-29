@@ -125,6 +125,9 @@ def relink_exe(dest: Path, patch_dir: Path, clang: Path, deps_lib: Path):
     lib = patch_dir / 'libtotkrt.a'
     if not lib.is_file():
         raise RuntimeError(f'Missing libtotkrt.a in patch: {lib}')
+    totk_o = patch_dir / 'totk.o'
+    if totk_o.is_file():
+        objs.append(totk_o)
 
     out_tmp = dest / 'dkb.exe.new'
     rsp = cache / 'link_update.rsp'
@@ -154,7 +157,7 @@ def apply_patch_zip(dest: Path, zip_path: Path, clang: Path, deps_lib: Path):
         relink_exe(dest, tmp_dir, clang, deps_lib)
         merge_ini(dest / 'dkb.ini', tmp_dir / 'dkb.ini.defaults')
 
-        for fname in ('dkb.ico', 'Jouer_DKB_Natif.bat', 'VERSION'):
+        for fname in ('dkb.ico', 'Jouer_DKB_Natif.bat', 'VERSION', 'totk_xlate.exe', 'totk_xlate.id', 'fast_update.py'):
             src = tmp_dir / fname
             if src.is_file():
                 shutil.copy2(src, dest / fname)

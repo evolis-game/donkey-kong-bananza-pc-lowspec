@@ -34,11 +34,14 @@
       "file": [{ "path": "{install}/game/dkb.ini" }],
       "ensure": {
         "realtime": "1",
-        "astc": "gpu",
+        "replay_async": "1",
+        "astc": "auto",
         "astc_bc": "1",
         "tex_uma_host": "1",
         "tex_vram_pressure": "72",
         "vram_headroom": "0",
+        "tex_frame_epoch": "1",
+        "cs_barrier": "game",
         "pool_fini_wait": "fence",
         "mvk_upscale_blit": "1",
         "smaa_bypass": "1"

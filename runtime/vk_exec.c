@@ -239,13 +239,14 @@ void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
                                   fw[i].h, fw[i].fmt, fw[i].n);
     }
     rt_log("frame %llu: submits %llu passes %llu draws %llu/%llu clears %llu copies %llu dispatches %llu; present %p "
-           "%ux%u/%#x written %d; feedback draws %llu barriers %llu restarts %llu layouts %llu twin restarts %llu; targets%s",
+           "%ux%u/%#x written %d; feedback draws %llu barriers %llu restarts %llu layouts %llu twin restarts %llu; compute barriers %llu; targets%s",
            (unsigned long long)frame, (unsigned long long)f->submits,
            (unsigned long long)f->passes, (unsigned long long)f->draws, (unsigned long long)f->draws_seen,
            (unsigned long long)f->clears, (unsigned long long)f->copies, (unsigned long long)f->dispatches,
            p ? (const void *)p->mem : NULL, p ? p->d.width : 0, p ? p->d.height : 0, p ? (uint32_t)p->d.format : 0,
            hit, (unsigned long long)f->fb_draws, (unsigned long long)f->fb_barriers, (unsigned long long)f->fb_restarts,
-           (unsigned long long)f->fb_layouts, (unsigned long long)f->twin_restarts, list);
+           (unsigned long long)f->fb_layouts, (unsigned long long)f->twin_restarts,
+           (unsigned long long)f->cs_barriers, list);
     memset(f, 0, sizeof *f);
     nfw = 0;
 }
@@ -289,7 +290,7 @@ static void state_reset(VkExec *ex) {
     ex->st_vmask[0] = ex->st_vmask[1] = ex->st_wmask[0] = ex->st_wmask[1] = 0xff;
     ex->depth_range[1] = 1.0f;
     vk_pipe_state_defaults(&ex->pipe);
-    ex->barrier_at = -1;
+    ex->barrier_at = ex->cs_tail = ex->cs_barrier_at = -1, ex->game_barrier = 0;
 }
 
 // ---- render targets
@@ -603,11 +604,11 @@ static void resolve_rt(VkExec *ex) {
     for (int i = 0; i < n; i++)
         if (ex->color[i].image) { has_color = 1; break; }
     ex->skip_shadow = 0;
-    if (!vk_dump_armed && !vk_spec_helper() && !ex->pass_noatt) {
+    if (!vk_dump_armed && !vk_spec_helper() && !ex->pass_noatt && !par_slice) {
         if (shadow_rate > 1 && !has_color && ex->pass_depth && ex->pass_w >= 1024 && ex->pass_w == ex->pass_h) {
             uint64_t f = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
             uint64_t slot = (((uintptr_t)ex->depth.image >> 6) + ex->depth.base_layer) & 1u;
-            if (((f + slot) % (uint64_t)shadow_rate) != 0) ex->skip_shadow = 1;
+            if (f >= 120 && ((f + slot) % (uint64_t)shadow_rate) != 0) ex->skip_shadow = 1;
         } else if (cube_rate > 1 && n == 1 && ex->color[0].image && ex->color[0].img &&
                    ex->color[0].img->layers == 6 && ex->pass_w == 128 && ex->pass_h == 128 && ex->pass_depth) {
             // Skip periodic dynamic cubemap face renders once the initial cube faces are populated.
@@ -795,6 +796,52 @@ static void barrier_to(VkExec *ex, const VkImage *want, const VkImageAspectFlags
 
 void vk_exec_barrier(VkExec *ex) { barrier_to(ex, NULL, NULL, 0); }
 
+// Consecutive dispatches (TOTK_CS_BARRIER / DKB_CS_BARRIER): 0 full barriers, 1 compute barriers, ab, game.
+static int cs_mode = -1;
+static uint64_t cs_after_game, cs_after_none, cs_skipped;
+static int cs_barrier_on(void) {
+    if (cs_mode < 0) {
+        const char *e = cfg_get("TOTK_CS_BARRIER");
+        cs_mode = e && !strcmp(e, "game") ? 3 : rt_knob("CS_BARRIER", "0");
+        static const char *const how[] = {"full barriers", "compute barriers", "compute or full barriers in the A/B blocks",
+                                          "the game's barriers alone (experimental)"};
+        static const char *const val[] = {"0", "1", "ab", "game"};
+        rt_log("vk: consecutive dispatches are ordered by %s (TOTK_CS_BARRIER=%s)", how[cs_mode], val[cs_mode]);
+    }
+    return cs_mode == 3 ? 1 : RT_KNOB_ON(cs_mode);
+}
+
+int vk_exec_dispatch_barrier(VkExec *ex) {
+    int after_cs = !ex->in_pass && !ex->nfbl && ex->cs_tail == ex->recorded, asked = ex->game_barrier;
+    ex->game_barrier = 0;
+    if (after_cs) {
+        if (asked) cs_after_game++;
+        else cs_after_none++;
+        if (!asked && cs_barrier_on() && cs_mode == 3) return cs_skipped++, 1;
+    }
+    vk_exec_barrier_cs(ex);
+    return 0;
+}
+
+void vk_exec_barrier_cs(VkExec *ex) {
+    if (ex->in_pass || ex->nfbl || ex->cs_tail != ex->recorded || !cs_barrier_on()) {
+        barrier_to(ex, NULL, NULL, 0);
+        return;
+    }
+    if (ex->cs_barrier_at == ex->recorded) return;
+    const VkPipelineStageFlags2 stages = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                           .srcStageMask = stages, .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+                           .dstStageMask = stages | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                           .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+    vkCmdPipelineBarrier2(ex->cb, &di);
+    ex->cs_barrier_at = ex->cs_tail = ++ex->recorded;
+    FRAME->cs_barriers++;
+}
+
+void vk_exec_note_dispatch(VkExec *ex) { ex->cs_tail = ex->recorded; }
+
 void vk_exec_pass_begin(VkExec *ex) {
     if (ex->in_pass) return;
     if (par_slice) { vk_exec_par_hazard(); return; }   // a slice cannot open a pass (parallel passes)
@@ -950,6 +997,7 @@ static int whole_target(const VkExec *ex, const VkExecTarget *t) {
 
 static void clear_attachment(VkExec *ex, const VkClearAttachment *a) {
     vk_exec_pass_begin(ex);
+    if (!ex->in_pass) return;   // skipped pass (skip_shadow) never opens a render pass
     VkClearRect cr = {vk_exec_scissor(ex), 0, ex->pass_layers};
     if (!cr.rect.extent.width || !cr.rect.extent.height) return;
     vkCmdClearAttachments(ex->cb, 1, a, 1, &cr);
@@ -961,6 +1009,7 @@ static void clear_color(VkExec *ex, const p_clear_color *c) {
     FRAME->clears++;
     if (ex->render_disabled) return;
     resolve_rt(ex);
+    if (ex->skip_shadow) return;
     int i = c->index;
     if (i < 0 || i >= (int)ex->pass_ncolor || !ex->color[i].image) {
         warn_once(W_CLEAR_TARGET, "colour clear of target %d, which is not bound or not renderable: skipped", i);
@@ -1136,7 +1185,7 @@ int vk_exec_read_buffer(VkExec *ex, uint64_t addr, uint64_t size, void *out) {
     split_draws = 0;
     part_start = ex->recorded;
     part_t0 = kern_now_ns();
-    ex->barrier_at = -1;
+    ex->barrier_at = ex->cs_tail = ex->cs_barrier_at = -1, ex->game_barrier = 0;
     ex->dirty = VK_EXEC_DIRTY_ALL;
     vk_exec_draw_new_cb(ex);
     n_parts++;
@@ -1359,7 +1408,7 @@ static void par_walk(VkExec *ex, const op_hdr *h, const op_hdr *end, int state_o
             if (!state_only) clear_ds(ex, a);
             break;
         case OP_BARRIER:
-            if (!state_only) vk_exec_barrier(ex);
+            if (!state_only) vk_exec_barrier_cs(ex), ex->game_barrier = 1;
             break;
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_IDX_IND:
             if (state_only || ex->skip_shadow) break;
@@ -1386,7 +1435,7 @@ static void par_job(void *arg) {
     par_walk(ex, P.from, p->cut, 1);
     // The command buffer starts as the replay thread's do (record_impl); every image is in GENERAL: the part before
     // ends with a full barrier, the replay thread's (par_join) or a helper's (below).
-    ex->recorded = 0, ex->in_pass = 0, ex->dirty = VK_EXEC_DIRTY_ALL, ex->rt_resolved = 0, ex->barrier_at = -1;
+    ex->recorded = 0, ex->in_pass = 0, ex->dirty = VK_EXEC_DIRTY_ALL, ex->rt_resolved = 0, ex->barrier_at = ex->cs_tail = ex->cs_barrier_at = -1, ex->game_barrier = 0;
     ex->nfbl = 0, ex->fbl_mask = 0, ex->fb_dirty = 0, ex->fb_fs = NULL;
     memcpy(&p->S, ex, sizeof p->S);
     p->state_ns = kern_now_ns() - t0;
@@ -1672,7 +1721,7 @@ static const op_hdr *par_join(VkExec *ex, const op_hdr *h) {
         // on the command buffer, no memo of the state, no barrier to rely on. par_check compares at the end.
         vk_spec_cb_drop((int)i);
         PW[i].n = 0;
-        ex->dirty = VK_EXEC_DIRTY_ALL, ex->rt_resolved = 0, ex->barrier_at = -1;
+        ex->dirty = VK_EXEC_DIRTY_ALL, ex->rt_resolved = 0, ex->barrier_at = ex->cs_tail = ex->cs_barrier_at = -1, ex->game_barrier = 0;
         ex->nfbl = 0, ex->fbl_mask = 0, ex->fb_dirty = 0, ex->fb_fs = NULL;
         vk_exec_draw_rebase(ex);
         P.chk_frame = vk_exec_frame;
@@ -2210,6 +2259,10 @@ static void par_hazards(int hazard, uint64_t sig);
 
 static void par_flush(VkExec *ex) {
     if (!ex) {   // TOTK_TRACE=perf (record_impl): what was sliced since the last line
+        rt_log("perf: dispatches after compute work alone: %llu with a barrier of the game before them, %llu without one; "
+               "%llu recorded with no barrier (TOTK_CS_BARRIER=game)",
+               (unsigned long long)cs_after_game, (unsigned long long)cs_after_none, (unsigned long long)cs_skipped);
+        cs_after_game = cs_after_none = cs_skipped = 0;
         if (par_mode > 0)
             rt_log("perf: sliced passes %llu with %llu slices and %llu draws; %llu passes not sliced for want of "
                    "inherited queries", (unsigned long long)par_passes, (unsigned long long)par_slices,
@@ -2578,7 +2631,7 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
         case OP_SET_RT: set_rt(ex, a); break;
         case OP_CLEAR_COLOR: clear_color(ex, a); break;
         case OP_CLEAR_DS: clear_ds(ex, a); break;
-        case OP_BARRIER: vk_exec_barrier(ex); break;
+        case OP_BARRIER: vk_exec_barrier_cs(ex), ex->game_barrier = 1; break;
         case OP_WAIT_SYNC: break;   // submit preparation waited before any replay/snapshot; source may be gone
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_IDX_IND:
             resolve_rt(ex);
@@ -2631,7 +2684,7 @@ static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint6
     ex->dirty = VK_EXEC_DIRTY_ALL;
     ex->rt_resolved = 0;   // images may have changed since the last command buffer
     ex->nviews = 0;
-    ex->barrier_at = -1;
+    ex->barrier_at = ex->cs_tail = ex->cs_barrier_at = -1, ex->game_barrier = 0;
     ex->nfbl = 0;   // the previous command buffer ended with a full barrier: every image is in GENERAL
     vk_exec_frame.submits++;
     split_draws = part_start = 0;

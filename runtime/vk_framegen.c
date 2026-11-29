@@ -62,6 +62,7 @@ static struct {
     int shown;            // the history image holding the newest frame (what vk_fg_show presents as the real one)
     int mult;             // 2 for 2x, 3 for 3x
     int show_mult;        // effective multiplier for the current job (2 or 3)
+    int eff_cap;          // hysteresis cap: 3, 2, or 1 (over refresh backoff)
     int have_prev, fresh;
     uint64_t last_at;     // when the previous job reached vk_fg_record; 0 = none
     int64_t interval;     // the game's frame interval, fg_pace_interval
@@ -80,7 +81,8 @@ static void say(int bit, const char *msg, int arg) {
     rt_log(msg, arg);
 }
 
-static VkResult make_pipe(VkCtx *c, Pipe *p, const uint32_t *code, size_t size, uint32_t samplers, uint32_t push) {
+static VkResult make_pipe(VkCtx *c, Pipe *p, const uint32_t *code, size_t size, uint32_t samplers, uint32_t push,
+                          int spec_radius) {
     VkDescriptorSetLayoutBinding b[4];
     for (uint32_t i = 0; i <= samplers; i++)
         b[i] = (VkDescriptorSetLayoutBinding){.binding = i, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -98,9 +100,13 @@ static VkResult make_pipe(VkCtx *c, Pipe *p, const uint32_t *code, size_t size, 
     VkShaderModuleCreateInfo mi = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size, .pCode = code};
     VkShaderModule m = VK_NULL_HANDLE;
     if ((r = vkCreateShaderModule(c->device, &mi, NULL, &m)) != VK_SUCCESS) return r;
+    int32_t rad = spec_radius;
+    VkSpecializationMapEntry sme = {0, 0, sizeof rad};
+    VkSpecializationInfo si = {1, &sme, sizeof rad, &rad};
     VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
                                       .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                                                .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
+                                                .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
+                                                .pSpecializationInfo = spec_radius > 0 ? &si : NULL},
                                       .layout = p->layout};
     r = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &p->pipe);
     vkDestroyShaderModule(c->device, m, NULL);
@@ -197,8 +203,10 @@ static int init(VkCtx *c) {
         {&S.median, "median", fg_median_spv, sizeof fg_median_spv, 1, 0},
         {&S.synth, "synth", fg_synth_spv, sizeof fg_synth_spv, 3, 4},
     };
+    const int igpu_rad = (c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 4 : 0;
     for (size_t i = 0; i < sizeof pipes / sizeof *pipes; i++) {
-        VkResult r = make_pipe(c, pipes[i].p, pipes[i].code, pipes[i].size, pipes[i].samplers, pipes[i].push);
+        int sr = pipes[i].p == &S.flow ? igpu_rad : 0;
+        VkResult r = make_pipe(c, pipes[i].p, pipes[i].code, pipes[i].size, pipes[i].samplers, pipes[i].push, sr);
         if (r != VK_SUCCESS) {
             char msg[64];
             snprintf(msg, sizeof msg, "pipeline %s not made (%d): off for this session", pipes[i].name, (int)r);
@@ -208,6 +216,7 @@ static int init(VkCtx *c) {
             return 0;
         }
     }
+    if (igpu_rad == 4) rt_log("fg: optical flow radius 4 on integrated GPU");
     VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
                               .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                               .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -331,8 +340,10 @@ static int record(VkImage src, VkFormat fmt, int w, int h, const int crop[4]) {
         }
         S.last_at = 0;
         S.mult = 0;
+        S.eff_cap = 0;
         return 0;
     }
+    if (S.mult != mult) S.eff_cap = mult;
     S.mult = mult;
     // the crop as vk_present_image reads it
     int cx = 0, cy = 0, cw = w, ch = h;
@@ -381,12 +392,21 @@ static int record(VkImage src, VkFormat fmt, int w, int h, const int crop[4]) {
     if (S.w && ((uint32_t)cw != S.w || (uint32_t)ch != S.h)) S.crop++;
     if (hitch) S.hitch++;
     if (!ensure_images(c, (uint32_t)cw, (uint32_t)ch)) return 0;
-    int eff_mult = S.mult;
     int blend = S.have_prev && !hitch;   // ensure_images cleared have_prev on a new size
-    if (blend && eff_mult == 3 && fg_pace_over_refresh_mult(S.interval, gfx_window_refresh_hz(), 3))
-        eff_mult = 2;   // drop cleanly from 3x to 2x if real rate rises above ~refresh/3
-    if (blend && fg_pace_over_refresh_mult(S.interval, gfx_window_refresh_hz(), eff_mult))
-        blend = 0, S.over++;   // the display cannot show 2x
+    double hz = gfx_window_refresh_hz();
+    if (!S.eff_cap || S.eff_cap > S.mult) S.eff_cap = S.mult;
+    // Hysteresis: step back up once real frame rate settles safely below refresh / (cap + 1) * 1.22.
+    while (blend && S.eff_cap < S.mult && S.interval > 0 && hz > 0.0 &&
+           ((double)(S.eff_cap + 1) * 1e9) / (double)S.interval <= hz * 1.22) {
+        S.eff_cap++;
+    }
+    int eff_mult = S.eff_cap;
+    if (blend && eff_mult == 3 && fg_pace_over_refresh_mult(S.interval, hz, 3))
+        eff_mult = 2, S.eff_cap = 2;   // drop cleanly from 3x to 2x if real rate rises above ~refresh/3
+    if (blend && eff_mult >= 2 && fg_pace_over_refresh_mult(S.interval, hz, 2))
+        blend = 0, S.over++, S.eff_cap = 1;   // hold bypassed cleanly without rapid 2x/0x chatter
+    else if (blend && eff_mult < 2)
+        blend = 0, S.over++;
     if (!blend && !hitch && !S.fresh && !S.have_prev) S.no_hist++;
     S.real++;
 

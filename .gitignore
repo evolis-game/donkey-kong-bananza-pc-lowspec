@@ -25,3 +25,5 @@ temp_dump/
 logs/
 dist/
 build/
+__pycache__/
+*.pyc

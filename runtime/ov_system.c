@@ -47,6 +47,17 @@ int ov_handheld(void) {
         if (!strcmp(e, "docked")) h = 0;
         else if (!strcmp(e, "handheld")) h = 1;
         else rt_fatal("TOTK_OPERATION_MODE must be docked or handheld, not '%s'", e);
+        // Bananza in handheld mode crops its window to 1920x1080 (nvnWindowSetCrop) whatever the virtual display is:
+        // with any other output_res (1280x720 measured on a Vega 7) the picture is a 1920x1080 crop of a smaller or
+        // larger window texture, so it shows zoomed and cut off. Docked follows output_res, so report docked then.
+        unsigned ow = 0, oh = 0;
+        char tail;
+        if (h && !rt_game_version && sscanf(cfg_value("TOTK_OUTPUT_RES"), "%ux%u%c", &ow, &oh, &tail) == 2 &&
+            (ow != 1920 || oh != 1080)) {
+            h = 0;
+            rt_log("oe: handheld mode crops Bananza to 1920x1080, which does not match output_res %ux%u: docked instead",
+                   ow, oh);
+        }
         if (plat_cas32(&v, h, -1) == -1)
             rt_log("oe: operation mode reported to the game: %s", h ? "handheld (performance normal)"
                                                                   : "docked (performance boost)");
