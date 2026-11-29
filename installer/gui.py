@@ -848,7 +848,33 @@ def samples(events, game):
     return result
 
 
+CLI_OPTIONS = ('--dest', '--source', '--prepare', '--nup', '--exefs', '--romfs', '--keys', '--update', '--verify',
+               '--clean', '--uninstall')
+
+
+def play_now(dest):
+    """--play DIR: start dkb.exe in DIR without a window, wait for it and return its exit code."""
+    if sys.stderr is None:
+        sys.stdout = sys.stderr = open(os.devnull, 'w')
+    dest_path = Path(dest) if dest and str(dest).strip() else None
+    exe = dest_path / ('dkb.exe' if os.name == 'nt' else 'dkb') if dest_path else None
+    if exe is None or not exe.is_file():
+        print(f'--play: no built game found in {dest or "(none)"}', file=sys.stderr)
+        return 1
+    try:
+        return subprocess.call([str(exe)], cwd=str(dest_path))
+    except OSError as e:
+        print(f'--play: {exe}: {e}', file=sys.stderr)
+        return 1
+
+
 def main(argv=None):
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    if any(a.split('=', 1)[0] in CLI_OPTIONS for a in raw_argv):
+        if sys.stdout is None:
+            sys.stdout = sys.stderr = open(os.devnull, 'w')
+        from . import cli
+        return cli.main(raw_argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--selftest', action='store_true')
     ap.add_argument('--shots', type=Path)
@@ -859,10 +885,13 @@ def main(argv=None):
         ap.add_argument('--' + name, type=Path)
     ap.add_argument('--jobs', type=int, default=6)
     ap.add_argument('--no-update-check', action='store_true', help='do not look for a newer release (or DKB_NO_UPDATE_CHECK=1)')
-    args = ap.parse_args(argv)
+    ap.add_argument('--play', metavar='DIR', help='start dkb.exe in DIR, wait for it and return its exit code')
+    args = ap.parse_args(raw_argv)
     layout = layouts.find(args.root)
     if args.selftest:
         return selftest(layout, args.shots, args.game)
+    if args.play is not None:
+        return play_now(args.play)
     fix_tcl_paths()
     fix_dpi_awareness()
     root = tk.Tk()

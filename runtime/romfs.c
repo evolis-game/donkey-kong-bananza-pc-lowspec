@@ -447,6 +447,10 @@ int romfs_ps_prompts_active(void) { return ps_prompts_active; }
 static void ps_prompts_init(void) {
     const char *want = cfg_value("TOTK_PAD_PROMPTS");
     int always = !strcasecmp(want, "playstation");
+    if (!always && !strcasecmp(want, "auto")) {
+        const char *rl_pad = getenv("RECOMPLAUNCHER_PAD");
+        if (rl_pad && !strcasecmp(rl_pad, "playstation")) always = 1;
+    }
     if (!always && strcasecmp(want, "auto")) return;
     const char *layout = cfg_value("TOTK_PAD_LAYOUT");
     int nintendo = !strcasecmp(layout, "nintendo") || !strcasecmp(layout, "xbox_prompts");

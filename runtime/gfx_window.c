@@ -110,12 +110,18 @@ void gfx_window_closed(void) {
 int gfx_cfg_window_mode(void) {
     const char *m = cfg_get("TOTK_WINDOW_MODE");
     if (cfg_from_env("TOTK_FULLSCREEN") && !cfg_from_env("TOTK_WINDOW_MODE")) m = NULL;   // the older variable wins over the ini
+    int mode = -1;
     if (m && *m) {
-        if (!strcmp(m, "borderless")) return 1;
-        if (!strcmp(m, "fullscreen")) return 2;
-        if (!strcmp(m, "windowed")) return 0;
+        if (!strcmp(m, "borderless")) mode = 1;
+        else if (!strcmp(m, "fullscreen")) mode = 2;
+        else if (!strcmp(m, "windowed")) mode = 0;
     }
-    return cfg_bool("TOTK_FULLSCREEN") ? 1 : 0;
+    if (mode < 0) mode = cfg_bool("TOTK_FULLSCREEN") ? 1 : 0;
+    if (mode == 0 && !cfg_from_env("TOTK_WINDOW_MODE") && !cfg_from_env("TOTK_FULLSCREEN")) {
+        const char *rl_mode = getenv("RECOMPLAUNCHER_MODE");
+        if (rl_mode && !strcmp(rl_mode, "bigpicture")) return 1;
+    }
+    return mode;
 }
 
 int gfx_cfg_fullscreen(void) { return gfx_cfg_window_mode() != 0; }

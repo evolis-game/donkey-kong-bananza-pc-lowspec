@@ -177,6 +177,9 @@ def main():
     args = ap.parse_args()
 
     dest = args.dest.resolve()
+    if os.environ.get('RECOMPLAUNCHER') == '1' and not args.apply and not args.check:
+        print('RecompLauncher keeps this up to date.')
+        return
     clang, deps_lib = find_toolchain(dest, args.llvm, args.deps)
 
     if args.apply:

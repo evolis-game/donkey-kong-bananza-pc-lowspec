@@ -12,7 +12,7 @@ TIMEOUT = 3
 
 
 def disabled(flag=False):
-    return flag or os.environ.get('DKB_NO_UPDATE_CHECK') == '1'
+    return flag or os.environ.get('DKB_NO_UPDATE_CHECK') == '1' or os.environ.get('RECOMPLAUNCHER') == '1'
 
 
 def fetch_latest():

@@ -176,7 +176,7 @@ sharpness = 40
 # the window (FSR or bilinear) and before the menu is drawn, so the game's HUD is smoothed as well. Changes while the game
 # runs take effect at once.
 smaa = off
-# Frame generation (experimental, Donkey Kong Bananza only): off (the default) or 2x. At 2x a frame is made between each two of the game's, from their
+# Frame generation (experimental, Donkey Kong Bananza only): off (the default), 2x, or 3x. At 2x/3x frames are made between the game's, from their
 # motion, and shown first, then the game's own frame half a frame later, so a game at 30 fps is shown at 60. The menu
 # overlay is drawn on every shown frame and is never interpolated. No frame is made after a gap of over 100 ms, when the
 # picture's size changes, for the game's own HDR picture, when the display's refresh is below the doubled rate, or unless
@@ -221,7 +221,7 @@ frame_gen = 3x
 [language]
 # Language: a Windows locale such as de-DE, or a Switch code (en-US, ja, zh-Hant, ...). Default: the Windows locale.
 # locale = en-US
-lang = fr
+# lang = en-US
 # System mode reported to the game: docked or handheld.
 operation_mode = handheld
 # Language of the settings menu and the overlay: en or ru. Default: the Windows display language, English if it is
@@ -245,22 +245,17 @@ operation_mode = handheld
 # Saved manual choices apply at startup, with first-available fallback. New connections take over automatically.
 # Disconnecting the active controller falls back to another device. Automatic changes do not overwrite this preference.
 # pad_device = auto
-pad_device = 030068bad11800000094000000016800:1ee9aa5cc5142dea:s60c73f9e48ff72fc
 # Default: Plus + Minus opens settings. Opt in to a physical Start + Back fullscreen hold instead (0.5 s).
 # Guide/Home and keyboard F1 still open settings in either mode.
 # pad_fullscreen_hold = 0
 # Gamepad motion controls (0 = off) and vibration (0 = off).
 # motion = 1
-motion = 0
 # rumble = 1
 # Rumble strength in percent (0 to 300; 0 = off) and the exponent on the amplitude (0.2 to 1.5; lower = weak pulses
 # stronger, 1 = linear). rumble_triggers = 1 also drives the impulse triggers of an Xbox pad.
 # rumble_strength = 130
-rumble_strength = 0
 # rumble_curve = 0.6
-rumble_curve = 0.3
 # rumble_triggers = 0
-rumble_triggers = 1
 # Which gamepad button is Switch A: nintendo (by position: east A, south B, west Y, north X), xbox (south A, east B,
 # west X, north Y, as an Xbox pad labels them; cross A on a PlayStation pad) or auto (nintendo for a pad with Nintendo
 # labels, xbox for the others). xbox_prompts: the buttons as nintendo, and the game's prompts swapped to the Xbox

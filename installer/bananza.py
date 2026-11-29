@@ -449,6 +449,19 @@ def nuget_needs_fallback(temp):
     return os.name != 'nt' and any(c.isspace() for c in str(temp / 'nuget'))
 
 
+def fix_temp_env(temp):
+    """Point TMP, TEMP and TMPDIR at <temp>/tmp when the inherited value is missing or non-existent (RecompLauncher #551)."""
+    names = ('TMP', 'TEMP') if os.name == 'nt' else ('TMPDIR',)
+    ok = lambda n: os.path.isdir(os.environ[n]) if os.environ.get(n) else os.name != 'nt'
+    if all(ok(n) for n in names):
+        return
+    own = temp / 'tmp'
+    own.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        os.environ[n] = str(own)
+    tempfile.tempdir = None
+
+
 def lock_temp(temp):
     """An OS-held lock, released even after a crashed process; no PID guessing or stale-lock deletion."""
     path = temp / '.dkb-setup.lock'
@@ -1020,6 +1033,7 @@ def main(options):
         info = preflight(layout, options, dest, temp, rep)
         # All read-only validation succeeded. Logs and owned output may now be created.
         temp.mkdir(parents=True, exist_ok=True)
+        fix_temp_env(temp)
         write_owner(temp / OWNER, info['owner'])
         locks.append(lock_temp(temp))
         dest.mkdir(parents=True, exist_ok=True)
