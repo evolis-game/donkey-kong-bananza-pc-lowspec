@@ -2,8 +2,10 @@
 
 🌐 **Langues** : [English (README.md)](README.md) | **Français**
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Installateur Windows en **1 clic** et outil de mise à jour en **3 secondes** pour le portage PC natif de **Donkey Kong Bananza** (`dkb-pc-recomp`).  
-Spécialement optimisé pour jouer en **1080p à 50–60 FPS** sur **PC légers, ordinateurs portables et cartes graphiques intégrées (iGPU) sans GPU dédié**.
+Spécialement optimisé pour jouer en **1080p à 50–60 FPS** sur **PC légers, ordinateurs portables et cartes graphiques intégrées (iGPU) sans GPU dédié**. Compatible avec **RecompLauncher** (`recomplauncher.json` inclus).
 
 > **Avertissement légal** : Ce dépôt et ses Releases ne contiennent **aucun fichier Nintendo** (aucun code du jeu, ni ExeFS, ni RomFS, ni clé). Vous devez fournir votre propre dump légal (`.nup` ou dossiers `ExeFS` + `RomFS`).
 
@@ -61,7 +63,7 @@ Mesurés sur un PC portable réel **sans carte graphique dédiée** :
 
 ## Installation & Mises à jour en 3 secondes
 
-1. Téléchargez **`DKB-LowSpec-Setup-v1.1.0.exe`** dans [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
+1. Téléchargez **`DKB-LowSpec-Setup-v1.1.1.exe`** (ou **`DKB-LowSpec-Setup-v1.1.1-Windows-x64.zip`** pour **RecompLauncher**) dans [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
 2. Double-cliquez dessus : une barre de progression extrait les outils, puis l'installateur s'ouvre directement en **Français** (`FR / EN / RU`).
 3. Choisissez votre fichier **`.nup`** *(ou cochez **Mode avancé** pour des dossiers `ExeFS`/`RomFS`)*, la **langue** et le **dossier**, puis cliquez sur **Installer**.
 4. Pour jouer, lancez **`Donkey Kong Bananza`** ou **`Jouer_DKB_Natif.bat`**.

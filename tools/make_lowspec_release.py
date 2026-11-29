@@ -60,7 +60,7 @@ def build_patch_zip(repo: Path, lib: Path, totk_o: Path, dest_zip: Path, version
     print(f'Created patch zip: {dest_zip} ({dest_zip.stat().st_size / 1024**2:.1f} MB)')
 
 
-def stage_setup_folder(repo: Path, setup_base: Path, lib: Path, stage: Path, version: str, update_repo: str | None):
+def stage_setup_folder(repo: Path, setup_base: Path, lib: Path, totk_o: Path, stage: Path, version: str, update_repo: str | None):
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
@@ -81,9 +81,21 @@ def stage_setup_folder(repo: Path, setup_base: Path, lib: Path, stage: Path, ver
 
     shutil.copy2(lib, stage / 'runtime' / 'libtotkrt.a')
     shutil.copy2(repo / 'dkb.ini.example', stage / 'dkb.ini.example')
+    if (repo / 'recomplauncher.json').is_file():
+        shutil.copy2(repo / 'recomplauncher.json', stage / 'recomplauncher.json')
     (stage / 'VERSION').write_text(version + '\n', encoding='utf-8')
     if update_repo:
         (stage / 'update_repo.txt').write_text(update_repo + '\n', encoding='utf-8')
+
+    launcher_c = repo / 'installer' / 'launcher' / 'dkb_setup.c'
+    if launcher_c.is_file():
+        clang = setup_base / 'llvm' / 'bin' / 'clang.exe'
+        cmd = [str(clang), '-O2', '-mwindows', '-municode', str(launcher_c)]
+        if totk_o and totk_o.is_file():
+            cmd.append(str(totk_o))
+        cmd += ['-o', str(stage / 'DKB-Setup.exe')]
+        print('Compiling DKB-Setup.exe...')
+        subprocess.run(cmd, cwd=repo, check=True)
 
     bat = '@echo off\r\ncd /d "%~dp0"\r\nstart "" "python\\pythonw.exe" -m installer.gui\r\n'
     (stage / 'Lancer_Installateur.bat').write_text(bat, encoding='utf-8')
@@ -176,7 +188,15 @@ def main():
     build_patch_zip(ROOT, lib, totk_o, patch_zip, args.version)
 
     stage = out / 'DKB-LowSpec-Setup'
-    stage_setup_folder(ROOT, args.setup_base.resolve(), lib, stage, args.version, args.update_repo)
+    stage_setup_folder(ROOT, args.setup_base.resolve(), lib, totk_o, stage, args.version, args.update_repo)
+
+    win_zip = out / f'DKB-LowSpec-Setup-v{safe_ver}-Windows-x64.zip'
+    print(f'Creating Windows release zip: {win_zip}...')
+    with zipfile.ZipFile(win_zip, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=5) as zf:
+        for p in sorted(stage.rglob('*')):
+            if p.is_file():
+                zf.write(p, p.relative_to(stage).as_posix())
+    print(f'Created Windows release zip: {win_zip} ({win_zip.stat().st_size / 1024**2:.1f} MB)')
 
     if args.seven_z and args.sfx and args.seven_z.is_file() and args.sfx.is_file():
         build_sfx(stage, out / f'DKB-LowSpec-Setup-v{safe_ver}.exe', args.seven_z, args.sfx, ROOT / 'runtime' / 'dkb.ico')

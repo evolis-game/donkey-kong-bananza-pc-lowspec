@@ -2,8 +2,10 @@
 
 🌐 **Languages**: **English** | [Français (README.fr.md)](README.fr.md)
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 An optimized, beginner-friendly, **one-click Windows installer & 3-second fast updater** for the native PC static recompilation port of **Donkey Kong Bananza** (`dkb-pc-recomp`).  
-Delivering smooth **1080p 50–60 FPS** gameplay on modest laptops and **integrated graphics (iGPUs) without a dedicated GPU**.
+Delivering smooth **1080p 50–60 FPS** gameplay on modest laptops and **integrated graphics (iGPUs) without a dedicated GPU**. Compatible with **RecompLauncher** (`recomplauncher.json` included).
 
 > **Legal Notice**: This repository and its Releases contain **NO copyrighted Nintendo files** (no game code, no ExeFS, no RomFS, no decryption keys). You must provide your own legally dumped copy of the game (`.nup` file or extracted `ExeFS` + `RomFS` folders).
 
@@ -77,8 +79,13 @@ Tested on a real thin-and-light laptop with **no dedicated GPU**:
 
 ## How to Install (From Scratch in 1 Click)
 
-1. Download **`DKB-LowSpec-Setup-v1.1.0.exe`** from [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
-2. Double-click **`DKB-LowSpec-Setup-v1.1.0.exe`** *(if SmartScreen warns, click More info → Run anyway)*.
+### Option A — RecompLauncher (Recommended)
+1. Install [**RecompLauncher**](https://recomplauncher.com), search for **Donkey Kong Bananza Recomp (Low-Spec)** (or add the repository), and click **Install**.
+2. Drop in your `.nup` file (or `ExeFS` + `RomFS` folders), adjust settings in the UI or Big Picture mode, and click **Play**.
+
+### Option B — Standalone Windows Installer
+1. Download **`DKB-LowSpec-Setup-v1.1.1.exe`** (single-file installer) or **`DKB-LowSpec-Setup-v1.1.1-Windows-x64.zip`** from [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
+2. Run **`DKB-LowSpec-Setup-v1.1.1.exe`** *(if SmartScreen warns, click More info → Run anyway)* or unpack the `.zip` and run **`DKB-Setup.exe`**.
 3. A progress window unpacks the tools, then opens the installer (`FR` / `EN` / `RU` supported).
 4. Select:
    - Your **`.nup`** file *(or tick **Advanced** to select existing `ExeFS` and `RomFS` folders)*

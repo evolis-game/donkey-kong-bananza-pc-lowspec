@@ -1,0 +1,250 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Donkey Kong Bananza Recomp (Low-Spec)",
+  "repo": "evolis-game/donkey-kong-bananza-pc-lowspec",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your own dump of Donkey Kong Bananza: a .nup package (1.0.0, or with the 3.2.0 update inside), or a folder containing exefs and romfs.",
+      "formats": [
+        { "type": "file", "extensions": ["nup"] },
+        { "type": "folder" }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["DKB-Setup.exe"],
+    "args": ["--prepare", "--source", "{input:game}", "--dest", "{install}/game", "--no-update-check"],
+    "label": "Building the game with Low-Spec iGPU optimizations (compiles once on this PC)",
+    "done": ["{install}/game/dkb.exe"]
+  },
+  "start": {
+    "program": ["DKB-Setup.exe"],
+    "args": ["--play", "{install}/game"]
+  },
+  "saves": [
+    "{install}/game/profile",
+    "{install}/game/dkb.ini"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/game/dkb.ini" }],
+      "ensure": {
+        "realtime": "1",
+        "astc": "gpu",
+        "astc_bc": "1",
+        "tex_uma_host": "1",
+        "tex_vram_pressure": "72",
+        "vram_headroom": "0",
+        "pool_fini_wait": "fence",
+        "mvk_upscale_blit": "1",
+        "smaa_bypass": "1"
+      }
+    }
+  ],
+  "groups": [
+    { "id": "Display" },
+    { "id": "Performance" },
+    { "id": "Controls" },
+    { "id": "Low-Spec Tuning", "advanced": true }
+  ],
+  "settings": [
+    {
+      "id": "window_mode",
+      "label": "Window mode",
+      "group": "Display",
+      "help": "Borderless fills the screen smoothly. Windowed lets you resize or move the window.",
+      "choices": [
+        { "label": "Borderless", "set": { "window_mode": "borderless", "fullscreen": "1" } },
+        { "label": "Fullscreen", "set": { "window_mode": "fullscreen", "fullscreen": "1" } },
+        { "label": "Windowed", "set": { "window_mode": "windowed", "fullscreen": "0" } }
+      ],
+      "defaults": { "window_mode": "borderless", "fullscreen": "1" }
+    },
+    {
+      "id": "output_res",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "Internal output resolution. Lower resolutions improve frame rate on weaker integrated GPUs.",
+      "choices": [
+        { "label": "960 x 540", "set": { "output_res": "960x540", "window_size": "1280x720" } },
+        { "label": "1280 x 720 (720p)", "set": { "output_res": "1280x720", "window_size": "1280x720" } },
+        { "label": "1600 x 900 (900p)", "set": { "output_res": "1600x900", "window_size": "1600x900" } },
+        { "label": "1920 x 1080 (1080p)", "set": { "output_res": "1920x1080", "window_size": "1920x1080" } },
+        { "label": "2560 x 1440 (1440p)", "set": { "output_res": "2560x1440", "window_size": "2560x1440" } }
+      ],
+      "defaults": { "output_res": "1920x1080", "window_size": "1920x1080" }
+    },
+    {
+      "id": "upscaler",
+      "label": "Upscaling",
+      "group": "Display",
+      "help": "FSR sharpens the image at low GPU cost. DLSS requires an NVIDIA RTX GPU.",
+      "choices": [
+        { "label": "AMD FSR 1", "set": { "upscaler": "fsr" } },
+        { "label": "Bilinear", "set": { "upscaler": "bilinear" } },
+        { "label": "NVIDIA DLSS", "set": { "upscaler": "dlss" } }
+      ],
+      "defaults": { "upscaler": "fsr" }
+    },
+    {
+      "id": "sharpness",
+      "label": "FSR sharpness",
+      "group": "Display",
+      "help": "Sharpening intensity applied when FSR upscaling is active.",
+      "slider": { "key": "sharpness", "min": 0, "max": 100, "step": 5, "format": "%d" },
+      "defaults": { "sharpness": "40" }
+    },
+    {
+      "id": "perf_overlay",
+      "label": "Performance overlay",
+      "group": "Display",
+      "help": "Shows frame rate or detailed frame timing in the corner (also F10 in game).",
+      "choices": [
+        { "label": "Off", "set": { "perf_overlay": "off" } },
+        { "label": "FPS", "set": { "perf_overlay": "fps" } },
+        { "label": "Full", "set": { "perf_overlay": "full" } }
+      ],
+      "defaults": { "perf_overlay": "fps" }
+    },
+    {
+      "id": "fps_limit",
+      "label": "Base frame rate limit",
+      "group": "Performance",
+      "help": "Real game frame cap before Frame Generation multiplies it. 25 FPS pairs with 3x Frame Gen for smooth 60 Hz play on iGPUs.",
+      "choices": [
+        { "label": "20 FPS (Ultra Low-Spec)", "set": { "fps_limit": "20" } },
+        { "label": "25 FPS (Low-Spec 3x FG)", "set": { "fps_limit": "25" } },
+        { "label": "30 FPS (Console / 2x FG)", "set": { "fps_limit": "30" } },
+        { "label": "40 FPS", "set": { "fps_limit": "40" } },
+        { "label": "60 FPS", "set": { "fps_limit": "60" } },
+        { "label": "Display refresh", "set": { "fps_limit": "display" } },
+        { "label": "Unlimited", "set": { "fps_limit": "unlimited" } }
+      ],
+      "defaults": { "fps_limit": "25" }
+    },
+    {
+      "id": "frame_gen",
+      "label": "Frame Generation",
+      "group": "Performance",
+      "help": "Generates intermediate frames to double or triple perceived smoothness (requires Mailbox or Immediate presentation).",
+      "choices": [
+        { "label": "Off", "set": { "frame_gen": "off" } },
+        { "label": "2x", "set": { "frame_gen": "2x" } },
+        { "label": "3x (Low-Spec)", "set": { "frame_gen": "3x" } }
+      ],
+      "defaults": { "frame_gen": "3x" }
+    },
+    {
+      "id": "vk_present",
+      "label": "Presentation mode",
+      "group": "Performance",
+      "help": "Immediate avoids V-Sync stalls and is required alongside Mailbox for Frame Generation.",
+      "choices": [
+        { "label": "Immediate", "set": { "vk_present": "immediate" } },
+        { "label": "Mailbox", "set": { "vk_present": "mailbox" } },
+        { "label": "V-Sync (FIFO)", "set": { "vk_present": "fifo" } }
+      ],
+      "defaults": { "vk_present": "immediate" }
+    },
+    {
+      "id": "pad_layout",
+      "label": "Controller button layout",
+      "group": "Controls",
+      "help": "Auto matches your controller's face labels; Xbox Prompts swaps A/B and X/Y hints on screen.",
+      "choices": [
+        { "label": "Auto", "set": { "pad_layout": "auto" } },
+        { "label": "Nintendo", "set": { "pad_layout": "nintendo" } },
+        { "label": "Xbox", "set": { "pad_layout": "xbox" } },
+        { "label": "Xbox with swapped prompts", "set": { "pad_layout": "xbox_prompts" } }
+      ],
+      "defaults": { "pad_layout": "auto" }
+    },
+    {
+      "id": "pad_prompts",
+      "label": "Controller button prompts",
+      "group": "Controls",
+      "help": "Shows Switch or PlayStation button icons in game.",
+      "choices": [
+        { "label": "Auto", "set": { "pad_prompts": "auto" } },
+        { "label": "Switch", "set": { "pad_prompts": "switch" } },
+        { "label": "PlayStation", "set": { "pad_prompts": "playstation" } }
+      ],
+      "defaults": { "pad_prompts": "auto" }
+    },
+    {
+      "id": "mouse_camera",
+      "label": "Direct mouse camera",
+      "group": "Controls",
+      "help": "Lets you control the camera directly with the mouse.",
+      "choices": [
+        { "label": "Off", "set": { "mouse_camera": "0" } },
+        { "label": "On", "set": { "mouse_camera": "1" } }
+      ],
+      "defaults": { "mouse_camera": "0" }
+    },
+    {
+      "id": "hdr",
+      "label": "HDR output",
+      "group": "Low-Spec Tuning",
+      "help": "Outputs HDR10 on supported displays (turns off Frame Generation).",
+      "choices": [
+        { "label": "Off", "set": { "hdr": "0" } },
+        { "label": "On", "set": { "hdr": "1" } }
+      ],
+      "defaults": { "hdr": "0" }
+    },
+    {
+      "id": "replay_threads",
+      "label": "Vulkan replay threads",
+      "group": "Low-Spec Tuning",
+      "help": "Worker threads recording GPU commands. 2 balances 6-core laptops without lock contention.",
+      "choices": [
+        { "label": "Off (0)", "set": { "replay_threads": "0" } },
+        { "label": "2 threads (Low-Spec)", "set": { "replay_threads": "2" } },
+        { "label": "4 threads", "set": { "replay_threads": "4" } }
+      ],
+      "defaults": { "replay_threads": "2" }
+    },
+    {
+      "id": "shadow_rate",
+      "label": "Shadow update rate",
+      "group": "Low-Spec Tuning",
+      "help": "Renders shadow maps every N frames to save iGPU time (8 is recommended for iGPUs).",
+      "choices": [
+        { "label": "Every frame (Off)", "set": { "shadow_rate": "0" } },
+        { "label": "Every 4 frames", "set": { "shadow_rate": "4" } },
+        { "label": "Every 6 frames", "set": { "shadow_rate": "6" } },
+        { "label": "Every 8 frames (Low-Spec)", "set": { "shadow_rate": "8" } }
+      ],
+      "defaults": { "shadow_rate": "8" }
+    }
+  ],
+  "looks": {
+    "graphics": "vulkan"
+  },
+  "folders": {
+    "game": [{ "path": "{install}/game" }],
+    "saves": [{ "path": "{install}/game/profile" }],
+    "logs": [{ "path": "{install}/game/logs" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Save Data & Settings", "help": "Opens your saved game profile folder.", "open": "saves" },
+    { "id": "logs", "label": "Game Logs", "help": "Opens dkb.log for troubleshooting.", "open": "logs" },
+    { "id": "shader_cache", "label": "Shader Cache", "help": "Clears compiled shaders if graphics break after a GPU driver update.", "clear": "game/shader-cache" }
+  ],
+  "exit_codes": {
+    "2": "Invalid launch arguments passed to dkb.exe.",
+    "70": "The game hit a fatal emulation error. Check logs/dkb.log for details.",
+    "71": "The game crashed. A crash report and minidump were written to logs/dkb.log."
+  },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": { "vulkan": "1.3" }
+    }
+  }
+}
