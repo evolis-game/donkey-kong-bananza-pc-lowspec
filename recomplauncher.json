@@ -127,7 +127,7 @@
         { "label": "Display refresh", "set": { "fps_limit": "display" } },
         { "label": "Unlimited", "set": { "fps_limit": "unlimited" } }
       ],
-      "defaults": { "fps_limit": "25" }
+      "defaults": { "fps_limit": "60" }
     },
     {
       "id": "frame_gen",
@@ -139,7 +139,7 @@
         { "label": "2x", "set": { "frame_gen": "2x" } },
         { "label": "3x (Low-Spec)", "set": { "frame_gen": "3x" } }
       ],
-      "defaults": { "frame_gen": "3x" }
+      "defaults": { "frame_gen": "2x" }
     },
     {
       "id": "vk_present",
@@ -210,20 +210,20 @@
         { "label": "2 threads (Low-Spec)", "set": { "replay_threads": "2" } },
         { "label": "4 threads", "set": { "replay_threads": "4" } }
       ],
-      "defaults": { "replay_threads": "2" }
+      "defaults": { "replay_threads": "0" }
     },
     {
       "id": "shadow_rate",
       "label": "Shadow update rate",
       "group": "Low-Spec Tuning",
-      "help": "Renders shadow maps every N frames to save iGPU time (8 is recommended for iGPUs).",
+      "help": "Renders shadow maps every N frames to save iGPU time (Off avoids shadow flicker; 4 saves extra FPS on weak iGPUs).",
       "choices": [
         { "label": "Every frame (Off)", "set": { "shadow_rate": "0" } },
         { "label": "Every 4 frames", "set": { "shadow_rate": "4" } },
         { "label": "Every 6 frames", "set": { "shadow_rate": "6" } },
         { "label": "Every 8 frames (Low-Spec)", "set": { "shadow_rate": "8" } }
       ],
-      "defaults": { "shadow_rate": "8" }
+      "defaults": { "shadow_rate": "0" }
     }
   ],
   "looks": {

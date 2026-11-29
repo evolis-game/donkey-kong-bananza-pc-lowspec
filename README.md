@@ -69,9 +69,9 @@ Tested on a real thin-and-light laptop with **no dedicated GPU**:
 | **Universal CPU Build** | `-O3 -march=x86-64-v3` | Compatible with all modern Intel & AMD CPUs (Haswell / Ryzen+) |
 | **ASTC to BC3 Compression** | `astc = auto`, `astc_bc = 1` | Native ASTC when supported, or GPU compute + BC3 (**4× less VRAM & bandwidth**) |
 | **UMA / Shared VRAM Tuning** | `tex_uma_host = 1`, `tex_frame_epoch = 1`, `tex_vram_pressure = 72`, `vram_headroom = 0`, `pool_fini_wait = fence` | Eliminates WDDM paging & trims memory pressure (`~315–390 MiB` VRAM, saves `1.3+ GB` RAM commit) |
-| **Smart GPU & Shader Pipeline** | `cs_barrier = game`, `fg_flow` `RADIUS=4` (iGPU), `shadow_rate = 4`, `smaa_bypass = 1`, capped pipeline workers | Fewer global barriers & driver heap bloat across AMD / Intel / NVIDIA GPUs |
-| **Shader & Display Fixes (`v1.2.0`)** | Bounded CAS / subgroup translator patches (`0024`/`0025`), auto-`docked` at non-1080p | Fixes shader visual glitches and prevents 720p `handheld` cropped/zoomed output |
-| **Adaptive Threading & Frame Gen** | `replay_async = 1`, auto `replay_threads`, `frame_gen = 2x` / `3x` + `realtime = 1` | Smooth pacing across laptops and desktops (switch live to `3x` in F1 menu on weak iGPUs) |
+| **Smart GPU & Shader Pipeline** | `cs_barrier = game`, `fg_flow` `RADIUS=4` (iGPU), `pipe_prebuild = 1`, `smaa_bypass = 1`, capped pipeline workers | Fewer global barriers, reduced mid-game stutters & lower driver heap bloat across AMD / Intel / NVIDIA GPUs |
+| **Stability & Visual Fixes (`v1.2.1`)** | Thread-safe `P.cache` lock, `shadow_rate = 0`, bounded CAS/subgroup patches, auto-`docked` at 720p | Fixes Intel `igvk64.dll` autosave crash, eliminates shadow flicker & prevents 720p zoomed output |
+| **Adaptive Threading & Frame Gen** | `replay_async = 1`, `replay_threads` off on AMD/iGPU, `frame_gen = 2x` / `3x` + `realtime = 1` | Smooth pacing across laptops and desktops (switch live to `3x` in F1 menu on weak iGPUs) |
 | **Desktop Ready** | Auto `dkb.ini`, `Jouer_DKB_Natif.bat`, `dkb.ico`, `.lnk` shortcut | High CPU priority launcher & custom icon created automatically |
 | **3-Second Fast Updates** | `.update-cache/` + `Mettre_a_jour_DKB.bat` | Downloads only the compact patch zip and updates runtime + shader translator in ~3 seconds |
 
@@ -84,8 +84,8 @@ Tested on a real thin-and-light laptop with **no dedicated GPU**:
 2. Drop in your `.nup` file (or `ExeFS` + `RomFS` folders), adjust settings in the UI or Big Picture mode, and click **Play**.
 
 ### Option B — Standalone Windows Installer
-1. Download **`DKB-LowSpec-Setup-v1.2.0.exe`** (single-file installer) or **`DKB-LowSpec-Setup-v1.2.0-Windows-x64.zip`** from [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
-2. Run **`DKB-LowSpec-Setup-v1.2.0.exe`** *(if SmartScreen warns, click More info → Run anyway)* or unpack the `.zip` and run **`DKB-Setup.exe`**.
+1. Download **`DKB-LowSpec-Setup-v1.2.1.exe`** (single-file installer) or **`DKB-LowSpec-Setup-v1.2.1-Windows-x64.zip`** from [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
+2. Run **`DKB-LowSpec-Setup-v1.2.1.exe`** *(if SmartScreen warns, click More info → Run anyway)* or unpack the `.zip` and run **`DKB-Setup.exe`**.
 3. A progress window unpacks the tools, then opens the installer (`FR` / `EN` / `RU` supported).
 4. Select:
    - Your **`.nup`** file *(or tick **Advanced** to select existing `ExeFS` and `RomFS` folders)*
