@@ -2,7 +2,7 @@
 
 🌐 **Langues** : [English (README.md)](README.md) | **Français**
 
-<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<a href="https://recomplauncher.com/game/donkey-kong-bananza-pc-lowspec"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 Installateur Windows en **1 clic** et outil de mise à jour en **3 secondes** pour le portage PC natif de **Donkey Kong Bananza** (`dkb-pc-recomp`).  
 Spécialement optimisé pour jouer en **1080p à 50–60 FPS** sur **PC légers, ordinateurs portables et cartes graphiques intégrées (iGPU) sans GPU dédié**. Compatible avec **RecompLauncher** (`recomplauncher.json` inclus).
@@ -63,8 +63,10 @@ Mesurés sur un PC portable réel **sans carte graphique dédiée** :
 
 ## Installation & Mises à jour en 3 secondes
 
-1. Téléchargez **`DKB-LowSpec-Setup-v1.2.1.exe`** (ou **`DKB-LowSpec-Setup-v1.2.1-Windows-x64.zip`** pour **RecompLauncher**) dans [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
+1. Téléchargez **`DKB-LowSpec-Setup-v1.3.0.exe`** (ou **`DKB-LowSpec-Setup-v1.3.0-Windows-x64.zip`** pour **RecompLauncher**) dans [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
 2. Double-cliquez dessus : une barre de progression extrait les outils, puis l'installateur s'ouvre directement en **Français** (`FR / EN / RU`).
 3. Choisissez votre fichier **`.nup`** *(ou cochez **Mode avancé** pour des dossiers `ExeFS`/`RomFS`)*, la **langue** et le **dossier**, puis cliquez sur **Installer**.
 4. Pour jouer, lancez **`Donkey Kong Bananza`** ou **`Jouer_DKB_Natif.bat`**.
 5. Pour mettre à jour plus tard en ~3 secondes sans `.nup`, double-cliquez sur **`Mettre_a_jour_DKB.bat`**.
+
+> **Nouveautés `v1.3.0`** : ~35 % de charge CPU en moins sur les appels graphiques, **FPS réels doublés** dans les scènes 3D lourdes sur Vega 7 (`~23 FPS réels` / `~45 FPS` avec FG 2×), réglages automatiques selon votre carte graphique (`replay_threads`, `upscaler`, `astc_bc`), et limite par défaut à `60 FPS` pour éviter les plantages au-delà.
