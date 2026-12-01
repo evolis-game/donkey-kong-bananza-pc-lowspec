@@ -1503,7 +1503,7 @@ typedef struct {                       // normalized: zero where the state is dy
     uint8_t attr_bind[32];
     uint8_t rate[17];                  // per binding: 0 unused, 1 vertex, 2 instance
     uint8_t indep;                     // P.indep when built: the probe draws through both layouts
-    uint8_t geometry_input, pad2;
+    uint8_t geometry_input, depth_only;
     float alpha_ref;                   // 0 without an alpha test
 } GKey;
 
@@ -1558,6 +1558,31 @@ static float alpha_ref_step(float ref) {
     return (float)(int)(ref * 255.0f + 0.5f) / 255.0f;
 }
 
+// True when a fragment SPIR-V module has no discards, depth/stencil/mask writes, image stores, or storage buffer/atomic
+// side effects (color outputs alone are harmless when all target write masks are 0).
+static int fs_no_side_effects(const uint32_t *code, uint64_t words) {
+    if (!code || words < 5 || code[0] != 0x07230203u) return 0;
+    for (uint64_t i = 5; i < words;) {
+        uint32_t insn = code[i];
+        uint32_t op = insn & 0xffffu;
+        uint32_t wc = insn >> 16;
+        if (!wc || i + wc > words) return 0;
+        if (op == 252u || op == 4416u || op == 5380u || op == 99u) return 0;   // Kill, TerminateInvocation, Demote, ImageWrite
+        if ((op >= 227u && op <= 243u) || op == 5642u || op == 5643u) return 0;   // Atomics
+        if (op == 59u && wc >= 4) {   // OpVariable: resultType, resultId, StorageClass
+            uint32_t sc = code[i + 3];
+            if (sc == 12u || sc == 5349u) return 0;   // StorageBuffer, PhysicalStorageBuffer
+        } else if (op == 71u && wc >= 4 && code[i + 2] == 11u) {   // OpDecorate ... BuiltIn
+            uint32_t b = code[i + 3];
+            if (b == 22u || b == 20u) return 0;   // FragDepth, SampleMask
+        } else if (op == 16u && wc >= 3 && code[i + 2] == 12u) {   // OpExecutionMode ... DepthReplacing
+            return 0;
+        }
+        i += wc;
+    }
+    return 1;
+}
+
 static void gkey_fill(const VkPipeState *s, GKey *k) {
     memset(k, 0, sizeof *k);
     k->vs = s->vs, k->fs = s->fs, k->gs = s->gs;
@@ -1580,16 +1605,24 @@ static void gkey_fill(const VkPipeState *s, GKey *k) {
     if (!P.dyn_poly) k->poly_mode = (uint8_t)polygon_mode(s->poly.mode);
     if (!P.dyn_a2c) k->a2c = s->ms.a2c != 0;
     if (P.f_logic_op && s->color.logic_op != NVN_LOGIC_OP_COPY) k->logic_op = (uint8_t)(s->color.logic_op + 1);
+    uint32_t eff_wmask = 0;
     for (int i = 0; i < k->n_color; i++) {
+        uint32_t wm = target_wmask(s, i);
+        eff_wmask |= wm << (4 * i);
         int on = (s->color.blend_en >> i & 1) && blendable(k->color[i]);
         if (!P.dyn_blend_en && on) k->blend_en |= (uint8_t)(1u << i);
-        if (!P.dyn_wmask) k->wmask |= target_wmask(s, i) << (4 * i);
+        if (!P.dyn_wmask) k->wmask |= wm << (4 * i);
         if (!P.dyn_blend_eq && on) {
             const blend_st *b = &s->blend[i];
             uint8_t *o = k->blend[i];
             o[0] = (uint8_t)blend_factor(b->src_rgb), o[1] = (uint8_t)blend_factor(b->dst_rgb), o[2] = (uint8_t)blend_op(b->eq_rgb);
             o[3] = (uint8_t)blend_factor(b->src_a), o[4] = (uint8_t)blend_factor(b->dst_a), o[5] = (uint8_t)blend_op(b->eq_a);
         }
+    }
+    if (!P.gpl && s->fs && eff_wmask == 0 && !k->alpha && !s->ms.a2c && !k->fbl) {
+        uint64_t fw = 0;
+        const uint32_t *fc = gfx_shader_spirv(s->fs, &fw);
+        if (fs_no_side_effects(fc, fw)) k->depth_only = 1;
     }
     if (!P.dyn_vi) {
         VtxInput v;
@@ -1633,7 +1666,8 @@ static VkPipeline create_graphics(const VkPipeState *s, const GKey *k, const Lay
     uint64_t vw, fw;
     const uint32_t *vcode = gfx_shader_spirv(s->vs, &vw);
     uint32_t *vpatched = NULL, *fpatched = NULL;
-    if (!s->gs && l->set1) {   // independent layouts: outputs from the vertex shader's union
+    int omit_fs = k->depth_only;
+    if (!s->gs && l->set1 && !omit_fs) {   // independent layouts: outputs from the vertex shader's union
         GfxShaderIo fin[32];
         uint32_t missing = vs_union_missing(s, fin);
         if (missing) {
@@ -1643,7 +1677,9 @@ static VkPipeline create_graphics(const VkPipeState *s, const GKey *k, const Lay
             else vcode = vpatched, vw = n2;
         }
     }
-    if (s->fs) {
+    if (omit_fs) {
+        LOG_ONCE("vk_pipeline: omitting side-effect-free fragment stage on depth-only pipelines");
+    } else if (s->fs) {
         if (!s->gs) {
             GfxShaderIo fin[32], vout[32];
             uint32_t need = gfx_shader_inputs(s->fs, fin), have = gfx_shader_outputs(s->vs, vout), missing = 0;
@@ -1694,11 +1730,11 @@ static VkPipeline create_graphics(const VkPipeState *s, const GKey *k, const Lay
     vm = make_module_linked(s->vs, vcode, vw, s->gs != NULL);
     free(vpatched), free(fpatched);
     VkPipeline pipe = VK_NULL_HANDLE;
-    if (!vm || (s->fs && !fm) || (s->gs && !gm)) goto out;
+    if (!vm || (s->fs && !omit_fs && !fm) || (s->gs && !gm)) goto out;
 
     VkPipelineShaderStageCreateInfo stages[3];
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rq[3];
-    const GfxShader *shaders[3] = {s->vs, s->gs, s->fs};
+    const GfxShader *shaders[3] = {s->vs, s->gs, omit_fs ? NULL : s->fs};
     VkShaderModule modules[3] = {vm, gm, fm};
     uint32_t stage_count = 0;
     for (int i = 0; i < 3; i++) if (shaders[i]) {

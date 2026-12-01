@@ -281,6 +281,26 @@ static void full_barrier(VkCommandBuffer cb) {
     vkCmdPipelineBarrier2(cb, &d);
 }
 
+static void compute_barrier(VkCommandBuffer cb) {
+    VkMemoryBarrier2 m = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                          .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                          .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
+    VkDependencyInfo d = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &m};
+    vkCmdPipelineBarrier2(cb, &d);
+}
+
+static void transfer_to_compute_barrier(VkCommandBuffer cb) {
+    VkMemoryBarrier2 m = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                          .srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                          .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+    VkDependencyInfo d = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &m};
+    vkCmdPipelineBarrier2(cb, &d);
+}
+
 // The first command buffer after (re)allocation moves every image to GENERAL, where they stay.
 static void to_general(VkCommandBuffer cb) {
     const Image *all[] = {&S.hist[0], &S.hist[1], &S.luma_img[0], &S.luma_img[1], &S.flow_img[0], &S.flow_img[1], &S.made, &S.made2};
@@ -312,7 +332,7 @@ static void pass(VkCommandBuffer cb, const Pipe *p, const VkDescriptorImageInfo 
     S.push(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p->layout, 0, p->samplers + 1, ws);
     if (push_bytes) vkCmdPushConstants(cb, p->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_bytes, push);
     vkCmdDispatch(cb, (w + 7) / 8, (h + 7) / 8, 1);
-    full_barrier(cb);
+    compute_barrier(cb);
 }
 
 static void log_stats(uint64_t now) {
@@ -427,7 +447,7 @@ static int record(VkImage src, VkFormat fmt, int w, int h, const int crop[4]) {
                           .srcOffsets = {{cx, cy, 0}, {cx + cw, cy + ch, 1}},
                           .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {cw, ch, 1}}};
     vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, S.hist[cur].img, VK_IMAGE_LAYOUT_GENERAL, 1, &region, VK_FILTER_NEAREST);
-    full_barrier(cb);
+    transfer_to_compute_barrier(cb);
     const VkImageLayout G = VK_IMAGE_LAYOUT_GENERAL;
     VkDescriptorImageInfo in[3];
     in[0] = (VkDescriptorImageInfo){S.nearest, S.hist[cur].view, G};
@@ -450,6 +470,7 @@ static int record(VkImage src, VkFormat fmt, int w, int h, const int crop[4]) {
             pass(cb, &S.synth, in, S.made.view, uw, uh, &t, sizeof t);
         }
     }
+    full_barrier(cb);
     // the last barrier orders later writes to the game's texture (the next submissions) after our blit's read of it
     vkEndCommandBuffer(cb);
     VkCommandBufferSubmitInfo cbi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cb};

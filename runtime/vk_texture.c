@@ -1946,8 +1946,8 @@ static int wb_queue(Tex *e) {
 }
 
 void vk_texture_write_back_async(uint64_t addr, uint64_t size) {
-    if (wb_async < 0) {   // TOTK_WB_ASYNC: 0 (default) waited, 1 asynchronous, ab switched with TOTK_AB's blocks
-        wb_async = rt_knob("WB_ASYNC", "0");
+    if (wb_async < 0) {   // TOTK_WB_ASYNC: 1 (default) asynchronous, 0 waited, ab switched with TOTK_AB's blocks
+        wb_async = rt_knob("WB_ASYNC", "1");
         rt_log("vk: deferred-read write-backs %s", wb_async == 2 ? "asynchronous in the B blocks (TOTK_AB)"
                                                     : wb_async ? "asynchronous (TOTK_WB_ASYNC=1)" : "waited for");
     }

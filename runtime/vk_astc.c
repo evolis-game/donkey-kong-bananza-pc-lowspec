@@ -298,9 +298,20 @@ static int create_pipeline(VkCtx *c) {
 }
 
 // TOTK_ASTC_BC=1: the BC3 encoder, when the device samples BC3 (every desktop GPU does); 0 leaves ASTC as RGBA8.
+// Unset/empty: auto-enables BC3 on integrated GPUs and <= 4 GiB discrete GPUs to save VRAM, and stays lossless RGBA8 on > 4 GiB dGPUs.
 static int create_bc_pipeline(VkCtx *c) {
     const char *e = cfg_get("TOTK_ASTC_BC");
-    if (!e || !*e || *e == '0') return 0;
+    if (e && *e) {
+        if (*e == '0') return 0;
+    } else {
+        int igpu = c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        VkPhysicalDeviceMemoryProperties mp;
+        vkGetPhysicalDeviceMemoryProperties(c->phys, &mp);
+        uint64_t vram = 0;
+        for (uint32_t i = 0; i < mp.memoryHeapCount; i++)
+            if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) vram += mp.memoryHeaps[i].size;
+        if (!igpu && (!vram || vram > (4ull << 30))) return 0;
+    }
     VkFormatProperties p;
     vkGetPhysicalDeviceFormatProperties(c->phys, VK_FORMAT_BC3_SRGB_BLOCK, &p);
     VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -323,7 +334,7 @@ static int create_bc_pipeline(VkCtx *c) {
         rt_log("vk: TOTK_ASTC_BC: the BC3 encoder pipeline failed (%d); ASTC stays RGBA8", (int)r);
         return 0;
     }
-    rt_log("vk: ASTC textures are encoded to BC3 after the decode (TOTK_ASTC_BC)");
+    rt_log("vk: ASTC textures are encoded to BC3 after the decode (TOTK_ASTC_BC%s)", e && *e ? "" : "=auto");
     return 1;
 }
 

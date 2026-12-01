@@ -320,8 +320,12 @@ typedef struct DrawCtx {
         VkPipeline pipe[2];                  // bound per bind point: 0 graphics, 1 compute
         VkPipeState st;                      // the state vk_pipeline_set_dynamic last recorded
         int st_valid;
+        int st_pm;                           // st matches PM.s while PM.valid holds and pipe[0] stayed bound
         VkBuffer vb[17];                     // vertex buffers last bound
         VkDeviceSize vo[17], vsz[17], vstr[17];
+        VkBuffer ib_buf;                     // index buffer last bound
+        VkDeviceSize ib_off;
+        VkIndexType ib_type;
         int vcls[17];                        // their pool class and pool record, for the census
         void *vpool[17];
         NVNbufferRange vin[16];              // the ranges they were resolved from, under vk_mem_gen vgen
@@ -414,6 +418,15 @@ typedef struct DrawCtx {
     struct { uint64_t pool, mg, tok; uint32_t id, sg; VkSlotStamp st; } tk[256];
     // twin_prepare: textures found to need no depth twin, by texture id, with the token they resolved under.
     struct { uint64_t pool, tok; uint32_t id; } tw[64];
+    struct {
+        uint64_t fence, gen, addr, size;
+        VkDescriptorBufferInfo bi;
+        void *pool;
+        uint8_t valid, cls;
+    } ubo_c[6][18];
+    uint64_t cur_mgen;
+    uint32_t cur_tgen, cur_tep, cur_sgen;
+    int cur_gen_ok;
     int slice;                           // a slice thread's context (vk_exec_draw_slice_ctx)
     // The texture descriptors the context's last graphics build wrote into bind_d, and what they derive from
     // (tex_repeat): the pipeline (so the same bindings sit at the same places), the sampled handles, the descriptor
@@ -1439,8 +1452,8 @@ static void count_use(DrawCtx *dc, int cls, int use, uint64_t n) {
 // aligned, a copy in transient memory when the backing is host memory with an unaligned offset. 0 when neither works.
 // written: the shader stores into it (a mirror's range goes back to guest memory at the end of the submission).
 // direct_only: guarded aliases must share the real backing; a transient copy would lose writes and alias coherence.
-static int bind_range(VkExec *ex, uint64_t addr, uint64_t size, uint64_t align, uint64_t max, int use, int written,
-                      int direct_only, VkDescriptorBufferInfo *out) {
+static int bind_range_ex(VkExec *ex, uint64_t addr, uint64_t size, uint64_t align, uint64_t max, int use, int written,
+                         int direct_only, VkDescriptorBufferInfo *out, uint8_t *cls_out, void **pool_out) {
     DrawCtx *const dc = DC_OF(ex);
     VkMemSpan sp;
     if (!addr || !vk_mem_resolve(addr, 1, &sp)) return 0;
@@ -1457,9 +1470,12 @@ static int bind_range(VkExec *ex, uint64_t addr, uint64_t size, uint64_t align, 
             if (written == 1) vk_mem_gpu_wrote(&sp, n);
             else vk_mem_gpu_kept(&sp, n);   // 2: kept in VRAM (gs_storage_writeback)
             vk_usnap_drop(addr, n);
+            dc->cur_gen_ok = 0;
         }
         count_use(dc, sp.cls, use, n);
         VK_MEM_BOUND(sp);
+        if (cls_out) *cls_out = (uint8_t)sp.cls;
+        if (pool_out) *pool_out = sp.pool;
         return 1;
     }
     if (sp.alloc || direct_only) return 0;
@@ -1470,7 +1486,14 @@ static int bind_range(VkExec *ex, uint64_t addr, uint64_t size, uint64_t align, 
     vk_mem_count(sp.cls, VK_MUSE_CPU_READ, n);
     vk_mem_count(VK_MCLS_SCRATCH, use, n);
     *out = (VkDescriptorBufferInfo){b, o, n};
+    if (cls_out) *cls_out = 0;
+    if (pool_out) *pool_out = NULL;
     return 1;
+}
+
+static int bind_range(VkExec *ex, uint64_t addr, uint64_t size, uint64_t align, uint64_t max, int use, int written,
+                      int direct_only, VkDescriptorBufferInfo *out) {
+    return bind_range_ex(ex, addr, size, align, max, use, written, direct_only, out, NULL, NULL);
 }
 
 // c0 of one stage for the Vulkan replay: gfx_c0.c fills it, here with the NVN 2 parameter layout and root words of the
@@ -1594,11 +1617,28 @@ static VkDescriptorBufferInfo ubo_info(VkExec *ex, int st, int slot) {
         return (VkDescriptorBufferInfo){b, o, sizeof blk};
     } else if (slot >= 3 && slot - 3 < 18) {
         const p_bind_buf *b = &ex->ubo[st][slot - 3];
+        if (!b->addr) return zero_info(max);
+        typeof(dc->ubo_c[0][0]) *c = &dc->ubo_c[st][slot - 3];
+        uint64_t mgen = dc->cur_gen_ok ? dc->cur_mgen : (vk_mem_gen() + vk_usnap_gen());
+        if (c->valid && c->fence == ex->fence && c->addr == b->addr && c->size == b->size && c->gen == mgen) {
+            if (c->cls) count_use(dc, c->cls, VK_MUSE_UBO, c->bi.range);
+            if (!OFF_MAIN(dc) && (rt_trace & RT_TRACE_PERF) && c->pool) vk_mem_bound_note(c->pool);
+            return c->bi;
+        }
         if (b->size && vk_usnap_find(b->addr, b->size < max ? b->size : max, align, &bi)) {   // as of the submit call
             count_use(dc, VK_MCLS_SCRATCH, VK_MUSE_UBO, bi.range);
+            *c = (typeof(*c)){.fence = ex->fence, .gen = mgen, .addr = b->addr, .size = b->size, .bi = bi,
+                              .pool = NULL, .valid = 1, .cls = VK_MCLS_SCRATCH};
             return bi;
         }
-        if (bind_range(ex, b->addr, b->size, align, max, VK_MUSE_UBO, 0, 0, &bi)) return bi;
+        uint8_t cls = 0;
+        void *pool = NULL;
+        if (bind_range_ex(ex, b->addr, b->size, align, max, VK_MUSE_UBO, 0, 0, &bi, &cls, &pool)) {
+            if (cls)
+                *c = (typeof(*c)){.fence = ex->fence, .gen = mgen, .addr = b->addr, .size = b->size, .bi = bi,
+                                  .pool = pool, .valid = 1, .cls = cls};
+            return bi;
+        }
     }
     return zero_info(max);
 }
@@ -2605,9 +2645,10 @@ static int bind_sig(const VkExec *ex, const VkPipeInfo *info) {
     PUT(BSF_POOLS, ex->tex_pool.count);
     PUT(BSF_POOLS, ex->samp_pool.addr);
     PUT(BSF_POOLS, ex->samp_pool.count);
-    PUT(BSF_TEXGEN, (uint64_t)vk_texture_slots_gen() << 32 | vk_texture_epoch());
-    PUT(BSF_SAMPGEN, (uint64_t)vk_sampler_gen() << 32 | (uint32_t)ex->nfbl);
-    PUT(BSF_MEMGEN, vk_mem_gen() + vk_usnap_gen());   // both only grow
+    PUT(BSF_TEXGEN, (uint64_t)(dc->cur_gen_ok ? dc->cur_tgen : vk_texture_slots_gen()) << 32 |
+                        (dc->cur_gen_ok ? dc->cur_tep : vk_texture_epoch()));
+    PUT(BSF_SAMPGEN, (uint64_t)(dc->cur_gen_ok ? dc->cur_sgen : vk_sampler_gen()) << 32 | (uint32_t)ex->nfbl);
+    PUT(BSF_MEMGEN, dc->cur_gen_ok ? dc->cur_mgen : (vk_mem_gen() + vk_usnap_gen()));   // both only grow
     PUT(BSF_FBL, twin_pass == ex->pass_serial ? ex->pass_serial : 0);   // the colour view or this pass's depth twin of a compare sampler
     for (int i = 0; i < ex->nfbl && i < 9; i++) PUT(BSF_FBL, (uintptr_t)ex->fbl_img[i]);
     if (l->sup) {
@@ -2790,7 +2831,9 @@ static int tex_repeat(VkExec *ex, const VkPipeInfo *info, const TexPend *tp, int
         }
     }
     descriptor_state(ex);   // a new descriptor context bumps descriptor_serial
-    uint32_t gen = vk_texture_slots_gen(), ep = vk_texture_epoch(), sg = vk_sampler_gen();
+    uint32_t gen = dc->cur_gen_ok ? dc->cur_tgen : vk_texture_slots_gen();
+    uint32_t ep = dc->cur_gen_ok ? dc->cur_tep : vk_texture_epoch();
+    uint32_t sg = dc->cur_gen_ok ? dc->cur_sgen : vk_sampler_gen();
     typeof(dc->TR) *k = &dc->TR;
     if (k->info == info && k->nh == nh && k->serial == dc->descriptor_serial && k->gen == gen && k->ep == ep && k->sg == sg &&
         k->pass == ex->pass_serial && k->nfbl == ex->nfbl && !memcmp(k->fbl, ex->fbl_img, sizeof(VkImage) * (size_t)ex->nfbl) &&
@@ -2809,6 +2852,11 @@ static void bind_resources(VkExec *ex, const VkPipeInfo *info) {
     VkBufferView *const bv = dc->bind_bv;
     if (info->n_bindings > MAX_BINDINGS) rt_fatal("vk: %u descriptor bindings exceed the replay's %d", info->n_bindings, MAX_BINDINGS);
     bind_stats(dc, info);
+    dc->cur_mgen = vk_mem_gen() + vk_usnap_gen();
+    dc->cur_tgen = vk_texture_slots_gen();
+    dc->cur_tep = vk_texture_epoch();
+    dc->cur_sgen = vk_sampler_gen();
+    dc->cur_gen_ok = 1;
     int gfx = info->bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS;
     int skip = gfx ? bind_skip_on(dc) : 0, same = 0, was_valid = dc->B.res_valid;
     if (skip) {
@@ -2820,6 +2868,7 @@ static void bind_resources(VkExec *ex, const VkPipeInfo *info) {
             ex->recorded++;
             DP_MARK(DP_SETS);
             if (dc->DIG.on) dig_bound(dc);
+            dc->cur_gen_ok = 0;
             return;
         }
         dc->B.res_valid = 0;   // until the build below ends
@@ -3055,6 +3104,7 @@ static void bind_resources(VkExec *ex, const VkPipeInfo *info) {
         }
         dc->B.res_valid = valid;
     }
+    dc->cur_gen_ok = 0;
     ex->recorded++;
     DP_MARK(DP_SETS);
 }
@@ -3080,7 +3130,7 @@ static void bind_pipeline(VkExec *ex, VkPipelineBindPoint bp, VkPipeline p) {
     }
     ex->recorded++;
     dc->B.pipe[k] = p;
-    if (!k) dc->B.st_valid = 0;
+    if (!k) dc->B.st_valid = 0, dc->B.st_pm = 0;
 }
 
 static void record_fixed(VkExec *ex) {
@@ -3143,27 +3193,35 @@ static void bind_vertex_buffers(VkExec *ex) {
         for (int b = 0; b < 16 && !dyn; b++) same_str &= dc->B.vstr[b] == ex->pipe.vstream[b].stride;
         if (same_str) return;
     }
+    int first_chg = dc->B.vb_valid ? 17 : 0, last_chg = dc->B.vb_valid ? -1 : 16;
     for (int b = 0; b < 17; b++) {
         vb[b] = standins.zbuf, vo[b] = 0, vsz[b] = ZERO_BYTES, vstr[b] = b < 16 ? ex->pipe.vstream[b].stride : 0;
-        if (b == VK_PIPE_ZERO_BINDING) continue;
-        const NVNbufferRange *r = &ex->vbuf[b];
-        if (same_gen && dc->B.vin[b].address == r->address && dc->B.vin[b].size == r->size) {
-            vb[b] = dc->B.vb[b], vo[b] = dc->B.vo[b], vsz[b] = dc->B.vsz[b], vcls[b] = dc->B.vcls[b], vpool[b] = dc->B.vpool[b];
-            continue;
+        if (b != VK_PIPE_ZERO_BINDING) {
+            const NVNbufferRange *r = &ex->vbuf[b];
+            if (same_gen && dc->B.vin[b].address == r->address && dc->B.vin[b].size == r->size) {
+                vb[b] = dc->B.vb[b], vo[b] = dc->B.vo[b], vsz[b] = dc->B.vsz[b], vcls[b] = dc->B.vcls[b], vpool[b] = dc->B.vpool[b];
+            } else {
+                VkMemSpan sp;
+                if (r->address && vk_mem_resolve(r->address, 1, &sp)) {
+                    VK_MEM_USE(sp);
+                    uint64_t n = r->size && r->size < sp.avail ? r->size : sp.avail;
+                    vb[b] = sp.buffer, vo[b] = sp.offset, vsz[b] = n, vcls[b] = sp.cls, vpool[b] = sp.pool;
+                }
+            }
         }
-        VkMemSpan sp;
-        if (!r->address || !vk_mem_resolve(r->address, 1, &sp)) continue;
-        VK_MEM_USE(sp);
-        uint64_t n = r->size && r->size < sp.avail ? r->size : sp.avail;
-        vb[b] = sp.buffer, vo[b] = sp.offset, vsz[b] = n, vcls[b] = sp.cls, vpool[b] = sp.pool;
+        if (dc->B.vb_valid && (vb[b] != dc->B.vb[b] || vo[b] != dc->B.vo[b] || vsz[b] != dc->B.vsz[b] ||
+                               (!dyn && vstr[b] != dc->B.vstr[b]))) {
+            if (b < first_chg) first_chg = b;
+            last_chg = b;
+        }
     }
     memcpy(dc->B.vcls, vcls, sizeof vcls), memcpy(dc->B.vpool, vpool, sizeof vpool);
     memcpy(dc->B.vin, ex->vbuf, sizeof dc->B.vin);
     dc->B.vgen = gen;
-    if (dc->B.vb_valid && !memcmp(dc->B.vb, vb, sizeof vb) && !memcmp(dc->B.vo, vo, sizeof vo) && !memcmp(dc->B.vsz, vsz, sizeof vsz) &&
-        (dyn || !memcmp(dc->B.vstr, vstr, sizeof vstr)))
+    if (first_chg > last_chg)
         return;
-    vkCmdBindVertexBuffers2(ex->cb, 0, 17, vb, vo, vsz, dyn ? NULL : vstr);
+    vkCmdBindVertexBuffers2(ex->cb, (uint32_t)first_chg, (uint32_t)(last_chg - first_chg + 1),
+                            vb + first_chg, vo + first_chg, vsz + first_chg, dyn ? NULL : vstr + first_chg);
     ex->recorded++;
     for (int b = 0; b < 17; b++)
         if (vcls[b]) vk_mem_count(vcls[b], VK_MUSE_VB, vsz[b]);
@@ -3571,10 +3629,17 @@ static int prepare_draw_impl(VkExec *ex, int prim, int32_t count, int restart) {
     uint64_t w0 = 0;
     int pmemo = pipe_memo_on(dc);
     uint32_t pm_set = (uint32_t)((((uintptr_t)s.vs >> 4) * 0x9e3779b1u ^ ((uintptr_t)s.fs >> 4)) * 0x85ebca6bu >> 27) & (PM_SETS - 1);
-    int pm_hit = pmemo && dc->PM.valid && !memcmp(&dc->PM.s, &s, sizeof s);
-    for (int w = 0; pmemo && !pm_hit && w < PM_WAYS; w++)
-        if (dc->PM.way[pm_set][w].info && !memcmp(&dc->PM.way[pm_set][w].s, &s, sizeof s))
+    int pm_same = pmemo && dc->PM.valid && dc->PM.s.vs == s.vs && dc->PM.s.fs == s.fs && dc->PM.s.gs == s.gs &&
+                  dc->PM.s.prim == s.prim && !memcmp(&dc->PM.s, &s, sizeof s);
+    int pm_hit = pm_same;
+    for (int w = 0; pmemo && !pm_hit && w < PM_WAYS; w++) {
+        const VkPipeState *ws = &dc->PM.way[pm_set][w].s;
+        if (dc->PM.way[pm_set][w].info && ws->vs == s.vs && ws->fs == s.fs && ws->gs == s.gs && ws->prim == s.prim &&
+            !memcmp(ws, &s, sizeof s)) {
             pm_hit = 1, dc->PM.valid = 1, dc->PM.s = s, dc->PM.info = dc->PM.way[pm_set][w].info;
+            dc->B.st_pm = 0;
+        }
+    }
     if (pm_hit) {
         info = dc->PM.info, pending = 0;
         p = __atomic_load_n(&info->pipeline, __ATOMIC_ACQUIRE);
@@ -3594,6 +3659,7 @@ static int prepare_draw_impl(VkExec *ex, int prim, int32_t count, int restart) {
             p = vk_pipeline_graphics_async(&s, &info, &pending, ONESHOT_WAIT_MS);
         }
         dc->PM.valid = !pending && p && info;
+        dc->B.st_pm = 0;
         if (dc->PM.valid) {
             dc->PM.s = s, dc->PM.info = info;
             int w = dc->PM.next[pm_set]++ % PM_WAYS;
@@ -3614,10 +3680,13 @@ static int prepare_draw_impl(VkExec *ex, int prim, int32_t count, int restart) {
     if (pending) return 0;   // a background worker is building it: the draw is skipped until it is ready
     if (!p || !info) return warn_once(W_PIPELINE, "a graphics pipeline could not be created: draws with it are skipped"), 0;
     bind_pipeline(ex, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-    if (!dc->B.st_valid || memcmp(&dc->B.st, &s, sizeof s)) {
+    if (!(pm_same && dc->B.st_valid && dc->B.st_pm) && (!dc->B.st_valid || memcmp(&dc->B.st, &s, sizeof s))) {
         vk_pipeline_set_dynamic(ex->cb, &s);
         ex->recorded++;
         dc->B.st = s, dc->B.st_valid = 1;
+        dc->B.st_pm = pmemo && dc->PM.valid;
+    } else if (pm_hit && dc->B.st_valid) {
+        dc->B.st_pm = 1;
     }
     // Before the jitter in record_fixed. A slice's draws were noted when the pass was collected (vk_exec.c par_take).
     if (ex->depth.image && !IN_SLICE(dc) && vk_dlss_wanted()) vk_dlss_scene_draw(ex);
@@ -3666,6 +3735,7 @@ static void bind_index(VkExec *ex, const void *data, uint64_t bytes, VkIndexType
     memcpy(scratch(ex, bytes, &b, &o), data, bytes);
     dig_index(dc, b, o, data, bytes);
     vkCmdBindIndexBuffer(ex->cb, b, o, type);
+    dc->B.ib_buf = VK_NULL_HANDLE;
     ex->recorded++;
 }
 
@@ -3767,6 +3837,7 @@ static void op_draw(VkExec *ex, const p_draw *d) {
         if (q <= QUAD_MAX && standins.ready) {   // the shared list, shifted to the first vertex by the vertex offset
             dig_index(dc, standins.qbuf, (uint64_t)first << 32 | q, NULL, 0);   // the digest still tells draws apart
             vkCmdBindIndexBuffer(ex->cb, standins.qbuf, 0, VK_INDEX_TYPE_UINT32);
+            dc->B.ib_buf = VK_NULL_HANDLE;
             ex->recorded++;
             vkCmdDrawIndexed(ex->cb, 6 * q, inst, 0, (int32_t)first, (uint32_t)d->base_instance);
             ex->recorded++;
@@ -3842,6 +3913,7 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
     if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, restart)) return;
     dc->frame->draws++;
     uint64_t bytes = (uint64_t)d->count * isize[d->itype];
+    uint32_t draw_first = 0;
     VkMemSpan sp;
     if (!vk_mem_resolve(d->ibuf, bytes, &sp)) return warn_once(W_INDEX, "index buffer %#llx is not backed: draws with it are skipped", (unsigned long long)d->ibuf);
     if (d->itype == NVN_INDEX_TYPE_UNSIGNED_BYTE) {   // no uint8 index type here: widen (host-readable backing only)
@@ -3861,12 +3933,25 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
     } else {
         VK_MEM_USE(sp);
         dig_index(dc, sp.buffer, sp.offset, NULL, 0);
-        vkCmdBindIndexBuffer(ex->cb, sp.buffer, sp.offset, d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
-        ex->recorded++;
+        VkIndexType vk_itype = d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+        uint32_t shift = d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? 1u : 2u;
+        uint64_t first_idx = sp.offset >> shift;
+        if (first_idx <= UINT32_MAX) {
+            if (dc->B.ib_buf != sp.buffer || dc->B.ib_off != 0 || dc->B.ib_type != vk_itype) {
+                vkCmdBindIndexBuffer(ex->cb, sp.buffer, 0, vk_itype);
+                dc->B.ib_buf = sp.buffer, dc->B.ib_off = 0, dc->B.ib_type = vk_itype;
+                ex->recorded++;
+            }
+            draw_first = (uint32_t)first_idx;
+        } else {
+            vkCmdBindIndexBuffer(ex->cb, sp.buffer, sp.offset, vk_itype);
+            dc->B.ib_buf = sp.buffer, dc->B.ib_off = sp.offset, dc->B.ib_type = vk_itype;
+            ex->recorded++;
+        }
         vk_mem_count(sp.cls, VK_MUSE_IB, bytes);
         VK_MEM_BOUND(sp);
     }
-    vkCmdDrawIndexed(ex->cb, (uint32_t)d->count, d->instances > 0 ? (uint32_t)d->instances : 1, 0, d->base_vertex,
+    vkCmdDrawIndexed(ex->cb, (uint32_t)d->count, d->instances > 0 ? (uint32_t)d->instances : 1, draw_first, d->base_vertex,
                      (uint32_t)d->base_instance);
     ex->recorded++;
     note_work(ex, 0, (uint64_t)d->count * (uint64_t)(d->instances > 0 ? d->instances : 1));
@@ -3891,6 +3976,7 @@ static void op_draw_idx_ind(VkExec *ex, const p_draw_idx_ind *d) {
     VK_MEM_USE(ib);
     dig_index(dc, ib.buffer, ib.offset, NULL, 0), dig_index(dc, ip.buffer, ip.offset, NULL, 0);
     vkCmdBindIndexBuffer(ex->cb, ib.buffer, ib.offset, d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+    dc->B.ib_buf = VK_NULL_HANDLE;
     vkCmdDrawIndexedIndirect(ex->cb, ip.buffer, ip.offset, 1, sizeof(VkDrawIndexedIndirectCommand));
     ex->recorded += 2;
     note_work(ex, 1, 0);
@@ -4463,6 +4549,7 @@ static DrawCtx *ctx_new(void) {
     c->rs_last = NULL, c->rs_last_l = NULL;
     memset(c->AC, 0, sizeof c->AC), memset(c->FM, 0, sizeof c->FM), memset(c->TD, 0, sizeof c->TD);   // keyed by this thread's contexts
     memset(&c->B, 0, sizeof c->B);
+    memset(c->ubo_c, 0, sizeof c->ubo_c);
     memset(&c->BSF, 0, sizeof c->BSF), memset(&c->DIG, 0, sizeof c->DIG);
     c->pools_created = 0, c->pools_taken = 0;
     c->SM.valid = 0, c->PM.valid = 0, c->RS.info = NULL, c->DP.active = 0;

@@ -36,7 +36,6 @@
         "realtime": "1",
         "replay_async": "1",
         "astc": "auto",
-        "astc_bc": "1",
         "tex_uma_host": "1",
         "tex_vram_pressure": "72",
         "vram_headroom": "0",
@@ -44,7 +43,10 @@
         "cs_barrier": "game",
         "pool_fini_wait": "fence",
         "mvk_upscale_blit": "1",
-        "smaa_bypass": "1"
+        "smaa_bypass": "1",
+        "wb_async": "1",
+        "wb_fence_limit": "0",
+        "nx2_read_nowait": "1"
       }
     }
   ],
@@ -85,13 +87,14 @@
       "id": "upscaler",
       "label": "Upscaling",
       "group": "Display",
-      "help": "FSR sharpens the image at low GPU cost. DLSS requires an NVIDIA RTX GPU.",
+      "help": "Auto uses fast Bilinear on integrated GPUs (recommended) and AMD FSR 1 on discrete GPUs. DLSS requires an NVIDIA RTX GPU.",
       "choices": [
+        { "label": "Auto (Bilinear on iGPU, FSR on dGPU)", "set": { "upscaler": "" } },
         { "label": "AMD FSR 1", "set": { "upscaler": "fsr" } },
         { "label": "Bilinear", "set": { "upscaler": "bilinear" } },
         { "label": "NVIDIA DLSS", "set": { "upscaler": "dlss" } }
       ],
-      "defaults": { "upscaler": "fsr" }
+      "defaults": { "upscaler": "" }
     },
     {
       "id": "sharpness",
@@ -204,13 +207,14 @@
       "id": "replay_threads",
       "label": "Vulkan replay threads",
       "group": "Low-Spec Tuning",
-      "help": "Worker threads recording GPU commands. 2 balances 6-core laptops without lock contention.",
+      "help": "Worker threads recording GPU commands. Auto enables 4 threads on 8+ thread iGPUs (4-6 on dGPUs, 0 on <8-thread CPUs).",
       "choices": [
+        { "label": "Auto (Recommended)", "set": { "replay_threads": "" } },
         { "label": "Off (0)", "set": { "replay_threads": "0" } },
-        { "label": "2 threads (Low-Spec)", "set": { "replay_threads": "2" } },
+        { "label": "2 threads", "set": { "replay_threads": "2" } },
         { "label": "4 threads", "set": { "replay_threads": "4" } }
       ],
-      "defaults": { "replay_threads": "0" }
+      "defaults": { "replay_threads": "" }
     },
     {
       "id": "shadow_rate",

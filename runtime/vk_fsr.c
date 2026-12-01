@@ -160,9 +160,16 @@ int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, 
                   VkImage dst, const int out[4]) {
     int cw = crop[2], ch = crop[3];
     uint32_t dw = (uint32_t)out[2], dh = (uint32_t)out[3];
+    const char *raw = cfg_get("TOTK_UPSCALER");
     const char *up = cfg_value("TOTK_UPSCALER");   // dlss (vk_dlss.c) replaces the game's upscaler and keeps FSR here
     if ((strcmp(up, "fsr") && strcmp(up, "dlss")) || (dw <= (uint32_t)cw && dh <= (uint32_t)ch) || !fmt) return 0;
     VkCtx *c = vk_ctx();
+    if ((!raw || !*raw) && c && c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+        static int igpu_logged;
+        if (!igpu_logged++)
+            rt_log("vk: FSR 1 auto-bypassed on integrated GPU (using bilinear blit; set upscaler = fsr to force)");
+        return 0;
+    }
     if (!F.tried) init(c);
     if (!F.ok || !ensure_images(c, dw, dh)) return 0;
     slot %= SLOTS;

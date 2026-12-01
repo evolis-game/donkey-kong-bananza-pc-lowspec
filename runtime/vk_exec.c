@@ -55,7 +55,7 @@ enum { PAR_WHY_UNSEEN, PAR_WHY_NONE, PAR_WHY_NEW, PAR_WHY_SMALL, PAR_WHY_BANNED,
        PAR_WHY_NOPASS };
 #define PAR_BAN_AFTER 8   // hazards after which a target set is not sliced again
 
-typedef struct { uint64_t sig; uint32_t draws; uint8_t banned; } ParHist;
+typedef struct { uint64_t sig; uint32_t draws; uint8_t banned; uint8_t perm_ban; uint16_t cooldown; uint16_t backoff; } ParHist;
 static ParHist par_hist[PAR_HIST];
 static int par_mode = -1;                       // DKB_REPLAY_THREADS: 0 off, else the threads (stage A: 1)
 static int par_threads(void);
@@ -93,7 +93,7 @@ static uint64_t par_passes, par_slices, par_sliced_draws, par_skipped_oq;   // s
 static uint64_t par_end_op[OP_COUNT_ + 1];     // collections ended by each op (OP_COUNT_: the submission's end)
 static uint64_t par_no[5];                      // big-pass draws left unsliced: 0 small or new targets, 1 banned,
                                                 // 2 no attachment, 3 hazards in slices, 4 pass did not open
-static _Thread_local int par_slice, par_hazard; // recording a slice; a slice dropped a pass or barrier call
+static _Thread_local int par_slice, par_hazard, par_hazard_site; // recording a slice; a slice dropped a pass or barrier call
 static int par_restart;                         // par_start ends a pass a clear opened, to open it again for slices
 static int pass_secondary;                      // the next vk_exec_pass_begin opens a pass of secondary command buffers
 static int pass_tried, pass_sliced;             // the open pass: par_start looked at it; it has secondary contents
@@ -844,7 +844,7 @@ void vk_exec_note_dispatch(VkExec *ex) { ex->cs_tail = ex->recorded; }
 
 void vk_exec_pass_begin(VkExec *ex) {
     if (ex->in_pass) return;
-    if (par_slice) { vk_exec_par_hazard(); return; }   // a slice cannot open a pass (parallel passes)
+    if (par_slice) { if (!par_hazard) par_hazard_site = 1; vk_exec_par_hazard(); return; }   // a slice cannot open a pass (parallel passes)
     resolve_rt(ex);
     if (ex->skip_shadow) return;
     // Learned targets (VkTexImage.fb_learned) are attached in the feedback layout
@@ -897,7 +897,7 @@ void vk_exec_pass_begin(VkExec *ex) {
 
 void vk_exec_pass_end(VkExec *ex) {
     if (!ex->in_pass) return;
-    if (par_slice) { vk_exec_par_hazard(); return; }   // a slice cannot end the pass (parallel passes)
+    if (par_slice) { if (!par_hazard) par_hazard_site = 2; vk_exec_par_hazard(); return; }   // a slice cannot end the pass (parallel passes)
     // The draws this pass's targets take, for the next time (par_start). A pass with fewer draws lowers the count by an
     // eighth only: a big pass comes in several pieces when a counter op ends a collection, and its targets may also
     // take a small pass in the same frame.
@@ -939,7 +939,7 @@ void vk_exec_pass_end(VkExec *ex) {
 VkCommandBuffer vk_exec_inline_begin(int *reopen) {
     VkExec *ex = &X;
     *reopen = 0;
-    if (par_slice) { vk_exec_par_hazard(); return VK_NULL_HANDLE; }   // not inside a slice (parallel passes)
+    if (par_slice) { if (!par_hazard) par_hazard_site = 3; vk_exec_par_hazard(); return VK_NULL_HANDLE; }   // not inside a slice (parallel passes)
     if (!x_here || !ex->cb) return VK_NULL_HANDLE;
     *reopen = ex->in_pass;
     vk_exec_barrier(ex);   // ends the pass; feedback-layout targets go back to GENERAL
@@ -1962,14 +1962,14 @@ static int par_nworkers;
 // (docs/dkb-lowend.md). On 16 (Ryzen 7 9800X3D, RTX 5090) the Hilltop Layer of Surf Hills (3.2.0, 28,500 draws a frame)
 // replayed in 12.4 ms a frame with 6 against 14.9 with 4 (45 to 47 fps against 42), the route's Lake Level in 5.9 to 6.0
 // against 6.5 to 7.0, and 8 threads gave no more than 6.
-// Not on AMD or integrated GPUs: secondary command buffers recorded on several threads were measured on discrete NVIDIA
-// (and discrete RADV), and integrated GPUs share memory bandwidth so keeping single-threaded recording stays faster.
+// On 8+ thread integrated GPUs (Ryzen/Vega UMA, Intel Iris/Arc), 4 threads gave +40% Lagoon FPS over 2 threads and
+// doubled single-threaded performance once paired with async write-backs and depth-only FS omission; <8-thread CPUs stay 0.
 static int par_threads(void) {
     if (par_mode < 0) {
         const char *e = cfg_get("TOTK_REPLAY_THREADS");
         uint32_t cpus = plat_cpu_usable();
         int igpu = vk_ctx() && vk_ctx()->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-        par_mode = e && *e ? atoi(e) : (vk_caps.amd || igpu) ? 0 : cpus >= 12 ? 6 : cpus >= 8 ? 4 : 0;
+        par_mode = e && *e ? atoi(e) : igpu ? (cpus >= 8 ? 4 : 0) : cpus >= 12 ? 6 : cpus >= 8 ? 4 : 0;
         if (par_mode < 0) par_mode = 0;
         if (par_mode) rt_log("vk: passes of %d or more draws are recorded in slices of up to %d draws into secondary command buffers "
                              "(TOTK_REPLAY_THREADS=%d%s: recorded by that many threads)", PAR_MIN_DRAWS, PAR_SLICE_DRAWS, par_mode,
@@ -1998,7 +1998,11 @@ static int par_start(VkExec *ex) {
     ParHist *e = par_find(sig, 0);
     if (!e) return pass_why = PAR_WHY_NEW, par_no[0]++, 0;
     if (e->draws < PAR_MIN_DRAWS) return pass_why = PAR_WHY_SMALL, par_no[0]++, 0;
-    if (e->banned >= PAR_BAN_AFTER) return pass_why = PAR_WHY_BANNED, par_no[1]++, 0;
+    if (e->banned >= PAR_BAN_AFTER) {
+        if (e->perm_ban) return pass_why = PAR_WHY_BANNED, par_no[1]++, 0;
+        if (e->cooldown > 0) { e->cooldown--; return pass_why = PAR_WHY_BANNED, par_no[1]++, 0; }
+        e->banned = PAR_BAN_AFTER - 1;
+    }
     if (ex->pass_noatt) return pass_why = PAR_WHY_NOATT, par_no[2]++, 0;
     // Before the restart below: a device that cannot inherit queries must not lose the open pass for nothing.
     if (!vk_exec_oq_sliceable()) return pass_why = PAR_WHY_QUERY, pass_tried = 1, par_skipped_oq++, 0;
@@ -2107,7 +2111,7 @@ static int par_take(VkExec *ex, const op_hdr *h, const void *a) {
 typedef struct {
     ParCb cb;
     uint32_t fb_dirty;
-    int recorded, hazard;
+    int recorded, hazard, hazard_site;
     ViewEnt *views;      // views the slice made (freed with the submission)
     int nviews;
 } ParOut;
@@ -2142,13 +2146,13 @@ static void par_record(int i, ParPool *pp, VkExec *w, struct DrawCtx *dc) {
     vk_exec_draw_rebase(w);   // the context's memos and bindings were made from another slice's copy of the state
     vk_exec_draw_slice_view(dc, PC.supd[i]);
     vk_usnap_view(par_usd[PC.supd[i]] + 1);   // the drops made before the pass began
-    par_slice = 1, par_hazard = 0;
+    par_slice = 1, par_hazard = 0, par_hazard_site = 0;
     vk_mem_count_quiet(1), vk_usnap_quiet(1);
     for (int k = PC.start[i], end = PC.end[i]; k < end; k++) par_op(w, PC.ops[k]->op, nvn_op_payload(PC.ops[k]));
     par_slice = 0;
     vk_mem_count_quiet(0), vk_usnap_quiet(0), vk_usnap_view(0);
     if (vkEndCommandBuffer(cb) != VK_SUCCESS) rt_fatal("vk: secondary command buffer end failed");
-    par_out[i] = (ParOut){{pp, cb}, w->fb_dirty, w->recorded, par_hazard, w->views, w->nviews};
+    par_out[i] = (ParOut){{pp, cb}, w->fb_dirty, w->recorded, par_hazard, par_hazard_site, w->views, w->nviews};
 }
 
 // ---- workers (DKB_REPLAY_THREADS=N: N-1 of them; the submitting thread records slices too)
@@ -2255,8 +2259,8 @@ static void par_start_workers(void) {
 static int par_defer_ok(const VkExec *ex);
 static void par_defer(VkExec *ex);
 static void par_wait_range(int s0, int s1, uint64_t t1);
-static int par_outputs(VkExec *ex, int s0, int s1, int held, ParDone **done_out, VkCommandBuffer **cbs_out);
-static void par_hazards(int hazard, uint64_t sig);
+static int par_outputs(VkExec *ex, int s0, int s1, int held, ParDone **done_out, VkCommandBuffer **cbs_out, int *site_out);
+static void par_hazards(int hazard, int site, uint64_t sig);
 
 static void par_flush(VkExec *ex) {
     if (!ex) {   // TOTK_TRACE=perf (record_impl): what was sliced since the last line
@@ -2324,7 +2328,8 @@ static void par_flush(VkExec *ex) {
     par_wait_range(PC.s0, PC.nslices, t1);
     ParDone *done;
     VkCommandBuffer *cbs;
-    int hazard = par_outputs(ex, PC.s0, PC.nslices, 0, &done, &cbs);
+    int site = 0;
+    int hazard = par_outputs(ex, PC.s0, PC.nslices, 0, &done, &cbs, &site);
     uint64_t t3 = kern_now_ns();
     rec_drain();   // the recorder has made every earlier call into the primary
     if (PC.nslices > PC.s0) vkCmdExecuteCommands(ex->cb, (uint32_t)(PC.nslices - PC.s0), cbs);
@@ -2340,7 +2345,7 @@ static void par_flush(VkExec *ex) {
     // walk's count, so a submission of big sliced passes went to the queue in one or two parts, and the game, which
     // waits for the GPU within the frame, waited for the whole replay and then the whole GPU work.
     split_draws += PC.draws;
-    par_hazards(hazard, PC.sig);
+    par_hazards(hazard, site, PC.sig);
 }
 
 // ---- a pass end that does not wait for its slices (TOTK_PAR_DEFER)
@@ -2401,13 +2406,14 @@ static void par_spill(void) {
     par_wait_range(d->s0, d->s1, t0);
     ParDone *done;
     VkCommandBuffer *cbs;
-    int hazard = par_outputs(&X, d->s0, d->s1, 1, &done, &cbs);
+    int site = 0;
+    int hazard = par_outputs(&X, d->s0, d->s1, 1, &done, &cbs, &site);
     rec_drain();
     if (d->s1 > d->s0) vkCmdExecuteCommands(X.cb, (uint32_t)(d->s1 - d->s0), cbs);
     rec_capture_play(X.cb, d->cap_lo, d->cap_hi);
     free(cbs);
     vk_completion_add(X.fence, par_done, done);
-    par_hazards(hazard, d->sig);
+    par_hazards(hazard, site, d->sig);
     pd_spilled = 1, par_spills++;
 }
 
@@ -2483,13 +2489,14 @@ static int par_settle_front(VkExec *ex, int wait) {
     par_wait_range(d.s0, d.s1, t0);
     ParDone *done;
     VkCommandBuffer *cbs;
-    int hazard = par_outputs(ex, d.s0, d.s1, 1, &done, &cbs);
+    int site = 0;
+    int hazard = par_outputs(ex, d.s0, d.s1, 1, &done, &cbs, &site);
     ParTail t = {d.s1 - d.s0, cbs, d.cap_lo, d.cap_hi};
     vk_sync_split_finish(par_tail, &t);
     free(cbs);
     vk_completion_add(ex->fence, par_done, done);
     pd_head = (pd_head + 1) % PAR_DEFER_DEPTH, pd_n--;
-    par_hazards(hazard, d.sig);
+    par_hazards(hazard, site, d.sig);
     par_t_settle += kern_now_ns() - t0;
     return 1;
 }
@@ -2557,7 +2564,7 @@ static void par_wait_range(int s0, int s1, uint64_t t1) {
 // into the submission's, and the worst hazard they met. held: the pass has ended already, so what the primary's pass
 // state takes from the slices no longer matters. The recording contexts' frame counters go to vk_exec_frame once no
 // slice is being recorded.
-static int par_outputs(VkExec *ex, int s0, int s1, int held, ParDone **done_out, VkCommandBuffer **cbs_out) {
+static int par_outputs(VkExec *ex, int s0, int s1, int held, ParDone **done_out, VkCommandBuffer **cbs_out, int *site_out) {
     par_unmerged = 1;
     if (!held && !pd_n) vk_exec_draw_slices_end(par_nworkers + 1), par_unmerged = 0;
     int n = s1 - s0;
@@ -2565,39 +2572,55 @@ static int par_outputs(VkExec *ex, int s0, int s1, int held, ParDone **done_out,
     VkCommandBuffer *cbs = malloc(sizeof *cbs * (size_t)(n ? n : 1));
     if (!done || !cbs) rt_fatal("vk: out of memory");
     done->n = 0;
-    int hazard = 0;
+    int hazard = 0, site = 0;
     for (int i = s0; i < s1; i++) {
         ParOut *o = &par_out[i];
         done->cb[done->n++] = o->cb;
         cbs[i - s0] = o->cb.cb;
         if (!held) ex->fb_dirty |= o->fb_dirty, ex->recorded += o->recorded;
-        if (o->hazard > hazard) hazard = o->hazard;
+        if (o->hazard > hazard) hazard = o->hazard, site = o->hazard_site;
+        else if (o->hazard == hazard && !site && o->hazard_site) site = o->hazard_site;
         for (int k = 0; k < o->nviews; k++) {   // the slice's views go with the submission like the primary's
             if (ex->nviews == ex->cap_views) ex->views = par_grow(ex->views, &ex->cap_views, sizeof(ViewEnt));
             ((ViewEnt *)ex->views)[ex->nviews++] = o->views[k];
         }
         free(o->views);
     }
-    *done_out = done, *cbs_out = cbs;
+    *done_out = done, *cbs_out = cbs, *site_out = site;
     return hazard;
 }
 
-static void par_hazards(int hazard, uint64_t sig) {
-    if (!hazard) return;
+static void par_hazards(int hazard, int site, uint64_t sig) {
+    if (!hazard) {
+        ParHist *e = par_find(sig, 0);
+        if (e && !e->perm_ban) {
+            if (e->banned > 0) e->banned--;
+            e->backoff = 0;
+        }
+        return;
+    }
     ParHist *e = par_find(sig, 1);
     // A feedback target learned inside a slice is one: its pass restart was dropped, and the next pass attaches
-    // the target in the feedback layout, so a few hazards are expected; a set that keeps having them is left alone.
+    // the target in the feedback layout, so a few hazards are expected; transient pass/barrier hazards recover
+    // via cooldown instead of permanent banning, while order/twin hazards (hazard >= 2) stay permanently banned.
     par_no[3]++;
-    if (hazard >= 2 && e->banned < PAR_BAN_AFTER) {
+    if (hazard >= 2 && !e->perm_ban) {
         // 2: a draw of a slice stored into a range a uniform snapshot copy covers: which later bindings take the copy
         // follows the draw order, which slices recorded at once do not keep. 3: a draw samples an image that needs a
         // depth twin, which only the primary can copy (it ends the pass), and will on every frame.
-        e->banned = PAR_BAN_AFTER;
+        e->perm_ban = 1, e->banned = PAR_BAN_AFTER;
         rt_log(hazard == 2 ? "vk: a draw of a sliced pass stores over a uniform snapshot copy: those targets are not sliced again"
                            : "vk: a draw of a sliced pass samples an image that needs a depth twin: those targets are not sliced again");
-    } else if (e->banned < 255 && ++e->banned == PAR_BAN_AFTER)
-        rt_log("vk: a sliced pass needed a pass or barrier change inside a slice %d times: those targets are not sliced again",
-               PAR_BAN_AFTER);
+    } else if (!e->perm_ban) {
+        if (e->banned < PAR_BAN_AFTER) e->banned++;
+        if (e->banned >= PAR_BAN_AFTER) {
+            e->backoff = e->backoff ? (e->backoff < 480 ? (uint16_t)(e->backoff * 2) : 480) : 60;
+            e->cooldown = e->backoff;
+            if (e->backoff == 60)
+                rt_log("vk: a sliced pass needed a pass or barrier change inside a slice %d times (site %d): cooling down for %u passes",
+                       PAR_BAN_AFTER, site, (unsigned)e->cooldown);
+        }
+    }
 }
 
 static void walk(VkExec *ex, const op_hdr *h, int depth) {
