@@ -43,6 +43,7 @@ void vk_caps_driver(VkPhysicalDevice p) {
     vkGetPhysicalDeviceProperties2(p, &p2);
     vk_caps.amd = p2.properties.vendorID == 0x1002;
     vk_caps.intel = p2.properties.vendorID == 0x8086;
+    vk_caps.intel_legacy = vk_caps.intel && p2.properties.apiVersion <= VK_MAKE_API_VERSION(0, 1, 3, 215);
     // AMD split RDNA 1 and 2 off into a driver branch of their own; its driverInfo reads
     // "26.10.1 (AMD proprietary shader compiler)" where the RDNA 3 and 4 driver names LLPC.
     vk_caps.amd_sc = drv.driverID == VK_DRIVER_ID_AMD_PROPRIETARY && strstr(drv.driverInfo, "shader compiler");

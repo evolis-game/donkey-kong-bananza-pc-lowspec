@@ -85,8 +85,8 @@ Tested on a real thin-and-light laptop with **no dedicated GPU**:
 2. Drop in your `.nup` file (or `ExeFS` + `RomFS` folders), adjust settings in the UI or Big Picture mode, and click **Play**.
 
 ### Option B — Standalone Windows Installer
-1. Download **`DKB-LowSpec-Setup-v1.3.0.exe`** (single-file installer) or **`DKB-LowSpec-Setup-v1.3.0-Windows-x64.zip`** from [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
-2. Run **`DKB-LowSpec-Setup-v1.3.0.exe`** *(if SmartScreen warns, click More info → Run anyway)* or unpack the `.zip` and run **`DKB-Setup.exe`**.
+1. Download **`DKB-LowSpec-Setup-v1.3.1.exe`** (single-file installer) or **`DKB-LowSpec-Setup-v1.3.1-Windows-x64.zip`** from [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
+2. Run **`DKB-LowSpec-Setup-v1.3.1.exe`** *(if SmartScreen warns, click More info → Run anyway)* or unpack the `.zip` and run **`DKB-Setup.exe`**.
 3. A progress window unpacks the tools, then opens the installer (`FR` / `EN` / `RU` supported).
 4. Select:
    - Your **`.nup`** file *(or tick **Advanced** to select existing `ExeFS` and `RomFS` folders)*

@@ -217,10 +217,10 @@ static int ensure_init(void) {
     P.max_push = pd.maxPushDescriptors;
     P.max_stage_samplers = p2.properties.limits.maxPerStageDescriptorSamplers;
     {   // TOTK_DYN_UBO (0 off, 1 on, ab as 1 here; bind_resources reads the same knob): see dyn_ubo_convert.
-        // On by default except on Intel, where nobody has measured it: the -101 scene ran clean under the validation
-        // layer, and players measured gains on NVIDIA and AMD (docs/dkb-testing.md).
+        // On by default except on Intel's frozen legacy Windows driver (<= 1.3.215); modern Intel drivers (Arc / Iris Xe)
+        // benefit from lower descriptor-set churn just like NVIDIA and AMD (overridable with TOTK_DYN_UBO=0).
         uint32_t lim = p2.properties.limits.maxDescriptorSetUniformBuffersDynamic;
-        P.dyn_ubo = !rt_knob("DYN_UBO", vk_caps.intel ? "0" : "1") ? 0 : lim < VK_DYN_UBO_MAX ? lim : VK_DYN_UBO_MAX;
+        P.dyn_ubo = !rt_knob("DYN_UBO", vk_caps.intel_legacy ? "0" : "1") ? 0 : lim < VK_DYN_UBO_MAX ? lim : VK_DYN_UBO_MAX;
         rt_log("vk_pipeline: dynamic uniform buffers in the allocated fragment set: %s (up to %u, device limit %u)",
                P.dyn_ubo ? "on" : "off", P.dyn_ubo, lim);
     }
@@ -286,7 +286,7 @@ static int ensure_init(void) {
     // older integrated GPUs (UHD 630, Ice Lake: Vulkan 1.3.215 and older), which draws nothing with it; LAS Recomp
     // turns it off there for the same reason.
     const char *dv = cfg_get("TOTK_VK_DYN_VERTEX");   // no fixed default: it depends on the GPU, see above
-    int intel_legacy = c->props.vendorID == 0x8086 && c->props.apiVersion <= VK_MAKE_API_VERSION(0, 1, 3, 215);
+    int intel_legacy = vk_caps.intel_legacy;
     int dv_on = dv && *dv ? strcmp(dv, "0") != 0 : !intel_legacy;
     P.dyn_vi = dv_on && c->has_vertex_input_dynamic_state && PROC(set_vi, "vkCmdSetVertexInputEXT");
     if (!dv_on && c->has_vertex_input_dynamic_state)
@@ -2471,6 +2471,7 @@ static int workers_start(void) {
     if (A.threads) return 1;
     uint32_t cpus = plat_cpu_usable();
     int n = cpus / 4 < 2 ? 2 : cpus / 4 > MAX_WORKERS ? MAX_WORKERS : (int)(cpus / 4);
+    if (vk_caps.intel && n > 2) n = 2;   // avoid igvk64.dll IGC compiler contention during zone loads
     for (int i = 0; i < n; i++) {
         PlatThread *t = plat_thread_new(pipe_worker, (void *)(intptr_t)A.threads, "pipe worker");
         if (!t) break;

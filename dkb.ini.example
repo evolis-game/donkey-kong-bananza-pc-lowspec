@@ -56,8 +56,8 @@ pipe_prebuild = 1
 # ASTC texture decoding: native (the GPU's own ASTC support), gpu (a compute shader), cpu, or auto (native when the GPU
 # has it, gpu otherwise).
 astc = auto
-# Auto (unset) compresses decoded ASTC textures to BC3 on iGPUs and <= 4 GiB GPUs (4x less VRAM),
-# and keeps lossless RGBA8 on > 4 GiB discrete GPUs. Set 1 or 0 to override.
+# Auto (unset) compresses decoded ASTC textures to BC3 on <= 4 GiB GPUs (including low-VRAM iGPUs, 4x less VRAM),
+# and keeps lossless RGBA8 on > 4 GiB GPUs (including > 4 GiB iGPUs like Intel Arc 140V). Set 1 or 0 to override.
 # astc_bc = 1
 # Game memory shared with the GPU: auto (mirror on a discrete GPU, import on an integrated one), import (host memory
 # imported into Vulkan), mirror (pools used as buffers get a copy in video memory) or verify (mirror plus a check of

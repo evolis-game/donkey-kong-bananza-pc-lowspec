@@ -25,6 +25,7 @@ LINK_LIBS = [
     '-l:libc++.a', '-l:libc++abi.a', '-l:libunwind.a', '-l:libwinpthread.a',
 ]
 PRESERVED_KEYS = {'lang', 'totk_lang'}
+LEGACY_AUTO_KEYS = {'astc_bc': {'1'}, 'replay_threads': {'2'}}
 
 
 def read_repo(dest: Path, cli_repo: str | None) -> str:
@@ -94,6 +95,8 @@ def merge_ini(dest_ini: Path, defaults_ini: Path):
             if k in new_vals:
                 orig_key, val = new_vals[k]
                 lines[i] = f'{orig_key} = {val}'
+            elif k in LEGACY_AUTO_KEYS and m.group(2).strip() in LEGACY_AUTO_KEYS[k]:
+                lines[i] = f'# {m.group(1)} = {m.group(2)}  # migrated to auto by fast_update'
 
     missing = [f'{k} = {v}' for kl, (k, v) in new_vals.items() if kl not in seen]
     if missing:

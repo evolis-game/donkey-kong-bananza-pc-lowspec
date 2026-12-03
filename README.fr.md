@@ -63,7 +63,7 @@ Mesurés sur un PC portable réel **sans carte graphique dédiée** :
 
 ## Installation & Mises à jour en 3 secondes
 
-1. Téléchargez **`DKB-LowSpec-Setup-v1.3.0.exe`** (ou **`DKB-LowSpec-Setup-v1.3.0-Windows-x64.zip`** pour **RecompLauncher**) dans [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
+1. Téléchargez **`DKB-LowSpec-Setup-v1.3.1.exe`** (ou **`DKB-LowSpec-Setup-v1.3.1-Windows-x64.zip`** pour **RecompLauncher**) dans [**Releases**](https://github.com/evolis-game/donkey-kong-bananza-pc-lowspec/releases).
 2. Double-cliquez dessus : une barre de progression extrait les outils, puis l'installateur s'ouvre directement en **Français** (`FR / EN / RU`).
 3. Choisissez votre fichier **`.nup`** *(ou cochez **Mode avancé** pour des dossiers `ExeFS`/`RomFS`)*, la **langue** et le **dossier**, puis cliquez sur **Installer**.
 4. Pour jouer, lancez **`Donkey Kong Bananza`** ou **`Jouer_DKB_Natif.bat`**.

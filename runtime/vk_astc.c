@@ -298,7 +298,7 @@ static int create_pipeline(VkCtx *c) {
 }
 
 // TOTK_ASTC_BC=1: the BC3 encoder, when the device samples BC3 (every desktop GPU does); 0 leaves ASTC as RGBA8.
-// Unset/empty: auto-enables BC3 on integrated GPUs and <= 4 GiB discrete GPUs to save VRAM, and stays lossless RGBA8 on > 4 GiB dGPUs.
+// Unset/empty: auto-enables BC3 on <= 4 GiB GPUs (including low-VRAM iGPUs like Vega 7), and stays lossless RGBA8 on > 4 GiB GPUs (including > 4 GiB iGPUs like Intel Arc 140V).
 static int create_bc_pipeline(VkCtx *c) {
     const char *e = cfg_get("TOTK_ASTC_BC");
     if (e && *e) {
@@ -310,7 +310,8 @@ static int create_bc_pipeline(VkCtx *c) {
         uint64_t vram = 0;
         for (uint32_t i = 0; i < mp.memoryHeapCount; i++)
             if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) vram += mp.memoryHeaps[i].size;
-        if (!igpu && (!vram || vram > (4ull << 30))) return 0;
+        if (vram > (4ull << 30)) return 0;
+        if (!vram && !igpu) return 0;
     }
     VkFormatProperties p;
     vkGetPhysicalDeviceFormatProperties(c->phys, VK_FORMAT_BC3_SRGB_BLOCK, &p);
