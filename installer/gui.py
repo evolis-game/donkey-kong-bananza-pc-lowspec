@@ -31,6 +31,7 @@ from .guilogic import (DKB_STEP_ORDER, DONE, FAILED, PENDING, RUNNING, SKIPPED, 
                        amount, default_game_language, describe_event, parse_line, windows_ui_language)
 
 POLL_MS = 100
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 GLYPH = {PENDING: '\u25cb', RUNNING: '\u25b6', DONE: '\u2714', SKIPPED: '\u2013', FAILED: '\u2716'}
 # The in-game menu's Donkey Kong look (runtime/ui/menu.cpp style_dk), drawn here with our own colours only. The red and
 # green of the menu are accents and fills; the text variants (RED_TEXT, GREEN_TEXT) are their lighter tints, because the
@@ -853,7 +854,7 @@ CLI_OPTIONS = ('--dest', '--source', '--prepare', '--nup', '--exefs', '--romfs',
 
 
 def play_now(dest):
-    """--play DIR: start dkb.exe in DIR without a window, wait for it and return its exit code."""
+    """--play DIR: auto-relink if the launcher shipped a newer runtime, then start dkb.exe without a console window."""
     if sys.stderr is None:
         sys.stdout = sys.stderr = open(os.devnull, 'w')
     dest_path = Path(dest) if dest and str(dest).strip() else None
@@ -862,7 +863,18 @@ def play_now(dest):
         print(f'--play: no built game found in {dest or "(none)"}', file=sys.stderr)
         return 1
     try:
-        return subprocess.call([str(exe)], cwd=str(dest_path))
+        from . import fast_update
+        setup_root = Path(__file__).resolve().parent.parent
+        fast_update.relink_from_setup(setup_root, dest_path)
+    except Exception as e:
+        try:
+            log_dir = dest_path / 'logs'
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / 'auto-relink.log').write_text(f'auto-relink skipped: {e}\n', encoding='utf-8')
+        except OSError:
+            pass
+    try:
+        return subprocess.call([str(exe)], cwd=str(dest_path), creationflags=_NO_WINDOW)
     except OSError as e:
         print(f'--play: {exe}: {e}', file=sys.stderr)
         return 1

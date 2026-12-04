@@ -33,6 +33,7 @@ GAME = 'dkb100'
 TARGETS = (GAME, 'dkb458752')   # 1.0.0 and 3.2.0 (title version 458752); tools/data/expected-<target>.json
 NUP_SELECT = ('latest', 'base')
 EXE = '.exe' if os.name == 'nt' else ''
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 CHUNK = 8 << 20
 WIDE_SIZES = ('2560x1080', '3440x1440', '3840x1600', '5120x2160', '3840x1080', '5120x1440')
 # The PlayStation prompt overlays and the pad layout each is made for (runtime/romfs.c ps_prompts_init).
@@ -262,7 +263,7 @@ def nup_source(layout, path, select):
     if compressed:
         # The Data step decompresses in layout.python, which can differ from the Python running this check.
         probe = subprocess.run([str(layout.python), str(layout.tools / 'extract_nup.py'), '--check-zstd'],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, creationflags=_NO_WINDOW)
         if probe.returncode:
             raise InstallError('dkb.nup_zstd', path=str(path))
     return game, hashes, files
@@ -398,7 +399,8 @@ def preflight(layout, options, dest, temp, rep):
     if not dotnet.is_file():
         dotnet = Path(shutil.which('dotnet') or dotnet)
     if not translator:
-        proc = subprocess.run([str(dotnet), '--list-sdks'], capture_output=True, text=True) if dotnet.is_file() else None
+        proc = subprocess.run([str(dotnet), '--list-sdks'], capture_output=True, text=True,
+                              creationflags=_NO_WINDOW) if dotnet.is_file() else None
         if proc is None or proc.returncode or not any(line.startswith('10.') for line in proc.stdout.splitlines()):
             raise InstallError('dkb.dotnet_missing')
     return dict(old=old, game=game, sources=sources, hashes=hashes, files=files,
@@ -495,6 +497,7 @@ def run_tool(ctx, step, command, env=None, cwd=None, name=None):
             proc = subprocess.Popen(list(map(str, command)), cwd=cwd or ctx.layout.root, stdin=subprocess.DEVNULL,
                                     stdout=out, stderr=subprocess.STDOUT,
                                     env=dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8', **(env or {})),
+                                    creationflags=_NO_WINDOW,
                                     start_new_session=os.name != 'nt')
         except OSError as e:
             if getattr(e, 'winerror', None) != 740:   # ERROR_ELEVATION_REQUIRED
@@ -506,7 +509,8 @@ def run_tool(ctx, step, command, env=None, cwd=None, name=None):
         except BaseException:
             if proc.poll() is None:
                 if os.name == 'nt':
-                    subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True)
+                    subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)],
+                                   capture_output=True, creationflags=_NO_WINDOW)
                 else:
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
@@ -542,7 +546,7 @@ class Check(Step):
         if os.name != 'nt':
             command += ['-ldl']
         run_tool(ctx, self.id, command)
-        result = subprocess.run([str(exe)], capture_output=True, text=True)
+        result = subprocess.run([str(exe)], capture_output=True, text=True, creationflags=_NO_WINDOW)
         try:
             host = json.loads(result.stdout)
         except ValueError:
@@ -960,7 +964,7 @@ def deploy_lowspec_extras(ctx):
             '$s.Save()'
         )
         subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps_cmd],
-                       check=False, capture_output=True)
+                       check=False, capture_output=True, creationflags=_NO_WINDOW)
 
 
 class Cleanup(Step):

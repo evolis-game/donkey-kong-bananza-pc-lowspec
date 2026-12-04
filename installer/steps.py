@@ -38,6 +38,7 @@ DEST_EXTRA = 4 * GiB      # beside the RomFS: shader and pipeline caches (about 
 TEMP_NEED = 3 * GiB       # generated C (about 0.9 GB) and objects
 HOSTCHECK = Path(__file__).resolve().parent / 'hostcheck.c'
 STAMP = '.install-key'
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 
 
 # ---- helpers
@@ -95,7 +96,7 @@ def kill_tree(proc):
     if proc.poll() is not None:
         return
     if os.name == 'nt':
-        subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True)
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True, creationflags=_NO_WINDOW)
         return
     try:   # run_tool starts each tool in a session of its own: the group holds ninja, clang and the game
         os.killpg(proc.pid, signal.SIGKILL)
@@ -138,6 +139,7 @@ def run_tool(ctx, step, script, args, parse=None, cwd=None):
     with open(log, 'w', encoding='utf-8', newline='\n') as out:
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd or ctx.layout.root,
                                 env=env, text=True, encoding='utf-8', errors='replace', bufsize=1,
+                                creationflags=_NO_WINDOW,
                                 start_new_session=os.name != 'nt')
         try:
             for line in proc.stdout:
@@ -272,11 +274,11 @@ class Check(Step):
             command += [f'--sysroot={layout.sysroot}', '-fuse-ld=lld']
         if os.name != 'nt':
             command.append('-ldl')
-        r = subprocess.run(command, capture_output=True, text=True, errors='replace')
+        r = subprocess.run(command, capture_output=True, text=True, errors='replace', creationflags=_NO_WINDOW)
         if r.returncode:
             ctx.reporter.log(r.stdout + r.stderr)
             raise InstallError('check.toolchain_broken', detail=(r.stderr or r.stdout).strip()[-400:])
-        r = subprocess.run([str(exe)], capture_output=True, text=True, errors='replace')
+        r = subprocess.run([str(exe)], capture_output=True, text=True, errors='replace', creationflags=_NO_WINDOW)
         try:
             host = json.loads(r.stdout)
         except ValueError:
@@ -573,7 +575,8 @@ class Compile(Step):
 
     def key(self, ctx):
         layout = ctx.layout
-        clang = subprocess.run([str(layout.clang), '--version'], capture_output=True, text=True).stdout
+        clang = subprocess.run([str(layout.clang), '--version'], capture_output=True, text=True,
+                               creationflags=_NO_WINDOW).stdout
         tools = [layout.tools / n for n in ('build_game.py', 'romfs_index.py', 'check_content.py')]
         return fingerprint('compile-1', ctx.keys['lift'], layout.runtime, layout.runtime_lib, layout.deps or 'system',
                            layout.sysroot or 'host', *tools, clang, *[d.name for d in layout.dlls])

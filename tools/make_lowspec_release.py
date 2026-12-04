@@ -87,6 +87,8 @@ def stage_setup_folder(repo: Path, setup_base: Path, lib: Path, totk_o: Path, st
         shutil.copytree(setup_base / 'runtime' / 'deps', stage / 'runtime' / 'deps')
 
     shutil.copy2(lib, stage / 'runtime' / 'libtotkrt.a')
+    if totk_o and totk_o.is_file():
+        shutil.copy2(totk_o, stage / 'runtime' / 'totk.o')
     shutil.copy2(repo / 'dkb.ini.example', stage / 'dkb.ini.example')
     if (repo / 'recomplauncher.json').is_file():
         shutil.copy2(repo / 'recomplauncher.json', stage / 'recomplauncher.json')

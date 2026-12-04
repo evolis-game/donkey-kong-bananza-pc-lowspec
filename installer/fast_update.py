@@ -26,6 +26,7 @@ LINK_LIBS = [
 ]
 PRESERVED_KEYS = {'lang', 'totk_lang'}
 LEGACY_AUTO_KEYS = {'astc_bc': {'1'}, 'replay_threads': {'2'}}
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 
 
 def read_repo(dest: Path, cli_repo: str | None) -> str:
@@ -147,8 +148,48 @@ def relink_exe(dest: Path, patch_dir: Path, clang: Path, deps_lib: Path):
         '-o', str(out_tmp),
     ]
     print('Relinking dkb.exe...')
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, creationflags=_NO_WINDOW)
     os.replace(out_tmp, dest / 'dkb.exe')
+
+
+def relink_from_setup(setup_root: Path, dest: Path) -> bool:
+    """Relink dest/dkb.exe offline using runtime/libtotkrt.a shipped beside DKB-Setup.exe."""
+    ver_file = setup_root / 'VERSION'
+    if not ver_file.is_file():
+        return False
+    setup_ver = ver_file.read_text(encoding='utf-8').strip()
+    game_ver_file = dest / 'VERSION'
+    game_ver = game_ver_file.read_text(encoding='utf-8').strip() if game_ver_file.is_file() else ''
+    if not setup_ver or setup_ver == game_ver:
+        return False
+
+    cache = dest / '.update-cache'
+    main_dir, sdk_dir = cache / 'main', cache / 'sdk'
+    if not (main_dir.is_dir() and any(main_dir.glob('*.o')) and sdk_dir.is_dir() and any(sdk_dir.glob('*.o'))):
+        return False
+
+    rt_dir = setup_root / 'runtime'
+    clang = setup_root / 'llvm' / 'bin' / ('clang.exe' if os.name == 'nt' else 'clang')
+    deps_lib = rt_dir / 'deps' / 'lib'
+    if not ((rt_dir / 'libtotkrt.a').is_file() and clang.is_file() and deps_lib.is_dir()):
+        return False
+
+    merge_ini(dest / 'dkb.ini', setup_root / 'dkb.ini.example')
+    relink_exe(dest, rt_dir, clang, deps_lib)
+
+    copies = (
+        (rt_dir / 'dkb.ico', dest / 'dkb.ico'),
+        (setup_root / 'bin' / ('totk_xlate.exe' if os.name == 'nt' else 'totk_xlate'),
+         dest / ('totk_xlate.exe' if os.name == 'nt' else 'totk_xlate')),
+        (setup_root / 'bin' / 'totk_xlate.id', dest / 'totk_xlate.id'),
+        (setup_root / 'installer' / 'fast_update.py', dest / 'fast_update.py'),
+    )
+    for src, dst in copies:
+        if src.is_file():
+            shutil.copy2(src, dst)
+
+    game_ver_file.write_text(setup_ver + '\n', encoding='utf-8')
+    return True
 
 
 def apply_patch_zip(dest: Path, zip_path: Path, clang: Path, deps_lib: Path):
@@ -166,7 +207,7 @@ def apply_patch_zip(dest: Path, zip_path: Path, clang: Path, deps_lib: Path):
                 shutil.copy2(src, dest / fname)
 
     print('Running selftest...')
-    res = subprocess.run([str(dest / 'dkb.exe'), '--selftest'], cwd=dest)
+    res = subprocess.run([str(dest / 'dkb.exe'), '--selftest'], cwd=dest, creationflags=_NO_WINDOW)
     if res.returncode != 0:
         raise RuntimeError(f'dkb.exe --selftest failed with exit code {res.returncode}')
     print('Update applied and verified (0 failures)!')

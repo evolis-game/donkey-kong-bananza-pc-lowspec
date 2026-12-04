@@ -73,6 +73,7 @@ from check_content import GENERATED_MARKER
 
 WIN = os.name == 'nt'
 DARWIN = sys.platform == 'darwin'
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if WIN else 0
 if not WIN:
     import resource
 ROOT = Path(__file__).resolve().parent.parent
@@ -368,7 +369,7 @@ def port_version():
     if '+' not in version and (ROOT / '.git').exists():
         try:
             commit = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--short=7', 'HEAD'], capture_output=True,
-                                    text=True, timeout=10).stdout.strip()
+                                    text=True, timeout=10, creationflags=_NO_WINDOW).stdout.strip()
         except OSError:
             commit = ''
         if commit: version += '+' + commit
@@ -531,11 +532,11 @@ def main_objects(gen, main_out, rt_dir, mods):
     targets = [ninja_path(t) for t in pairs.values()]
     for i in range(0, len(targets), 200):
         r = subprocess.run([str(NINJA), '-f', str(main_ninja), '-n', '-d', 'explain'] + targets[i:i + 200], cwd=MAIN_ROOT,
-                           env=env, capture_output=True, text=True)
+                           env=env, capture_output=True, text=True, creationflags=_NO_WINDOW)
         if r.returncode or 'no work to do' not in r.stdout:
             return None, f'main generated objects are stale ({flag_path(main_out)} needs a build)'
     r = subprocess.run([str(NINJA), '-f', str(main_ninja), '-t', 'deps'], cwd=MAIN_ROOT, env=env, capture_output=True,
-                       text=True)
+                       text=True, creationflags=_NO_WINDOW)
     ours = {flag_path(t) for t in pairs.values()}
     headers, cur = set(), False
     for l in r.stdout.splitlines():
@@ -632,7 +633,7 @@ def check_objects(out, objects, man, record):
 
 def ninja_build(base, targets, env):
     for i in range(0, len(targets), 200):
-        code = subprocess.run(base + targets[i:i + 200], cwd=ROOT, env=env).returncode
+        code = subprocess.run(base + targets[i:i + 200], cwd=ROOT, env=env, creationflags=_NO_WINDOW).returncode
         if code:
             sys.exit(code)
 
@@ -721,7 +722,7 @@ def run_measured(cmd, env):
     k32.SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info))
     t0 = time.monotonic()
     # Suspended until it is in the job, so the compilers it starts are counted from the first one.
-    proc = subprocess.Popen(cmd, cwd=ROOT, env=env, creationflags=CREATE_SUSPENDED)
+    proc = subprocess.Popen(cmd, cwd=ROOT, env=env, creationflags=CREATE_SUSPENDED | _NO_WINDOW)
     if not k32.AssignProcessToJobObject(job, int(proc._handle)):
         print(f'build_game: cannot track memory (error {ctypes.get_last_error()})', file=sys.stderr)
     ntdll.NtResumeProcess(int(proc._handle))

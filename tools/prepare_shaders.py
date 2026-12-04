@@ -43,6 +43,7 @@ import shader_list  # noqa: E402
 from shader_census import inventory  # noqa: E402
 
 STAGES = {'vs': 0, 'ps': 4, 'cs': 5}                       # runtime/gfx.h GFX_STAGE_*
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 TEX = [None, '1d', '1darray', 'buffer', '2d', '2darray', '2dms', '2dmsarray', '3d', 'cube', 'cubearray']
 FMT = [None, 'R8Unorm', 'R8Snorm', 'R8Uint', 'R8Sint', 'R16Float', 'R16Unorm', 'R16Snorm', 'R16Uint', 'R16Sint',
        'R32Float', 'R32Uint', 'R32Sint', 'R8G8Unorm', 'R8G8Snorm', 'R8G8Uint', 'R8G8Sint', 'R16G16Float', 'R16G16Unorm',
@@ -192,7 +193,7 @@ def main():
     if a.no_run:
         return 0
     exe = out / ('totk.exe' if os.name == 'nt' else 'totk')
-    r = subprocess.run([str(exe), '--prepare-shaders'], cwd=str(out))
+    r = subprocess.run([str(exe), '--prepare-shaders'], cwd=str(out), creationflags=_NO_WINDOW)
     print(f'totk.exe --prepare-shaders: rc={r.returncode}; total {time.monotonic() - t0:.1f} s')
     return r.returncode
 

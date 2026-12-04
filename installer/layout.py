@@ -35,6 +35,7 @@ from pathlib import Path
 
 WIN = os.name == 'nt'
 EXE = '.exe' if WIN else ''
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if WIN else 0
 UCRT = Path(r'C:\msys64\ucrt64\bin')
 SUPPORTED = ('1.2.1', '1.4.3', '1.1.1')   # updates the installer builds; the check identifies the player's by hash
 
@@ -124,7 +125,7 @@ def dev_layout(root):
     if not WIN:
         return dev_layout_posix(root)
     commit = subprocess.run(['git', '-C', str(root), 'rev-parse', '--short', 'HEAD'], capture_output=True,
-                            text=True).stdout.strip()
+                            text=True, creationflags=_NO_WINDOW).stdout.strip()
     embed = root / 'build' / 'py314-embed' / 'py' / ('python' + EXE)
     trees = sorted(p.parent.parent for p in (root / 'toolchain').glob('llvm-mingw-*/llvm-mingw-*/bin/clang' + EXE))
     deps = root / 'toolchain' / 'deps-mingw'
@@ -143,7 +144,7 @@ def dev_layout(root):
 
 def dev_commit(root):
     return subprocess.run(['git', '-C', str(root), 'rev-parse', '--short', 'HEAD'], capture_output=True,
-                          text=True).stdout.strip()
+                          text=True, creationflags=_NO_WINDOW).stdout.strip()
 
 
 def dev_layout_posix(root):

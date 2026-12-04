@@ -66,7 +66,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR args, int show) {
         si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
         si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     }
-    if (!CreateProcessW(python, cmd, NULL, NULL, wait_child, 0, NULL, folder, &si, &pi)) {
+    if (!CreateProcessW(python, cmd, NULL, NULL, wait_child, CREATE_NO_WINDOW, NULL, folder, &si, &pi)) {
         MessageBoxW(NULL, L"Could not start python -m installer.gui.", L"DKB Setup", MB_OK | MB_ICONERROR);
         return 1;
     }
