@@ -1,0 +1,80 @@
+name: Build DKB-LowSpec Linux & Steam Deck
+
+on:
+  workflow_dispatch:
+    inputs:
+      attach_to_release:
+        description: "Attach built Linux assets to a GitHub release (optional)"
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: "Target release tag (used only if attach_to_release is checked)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install headless smoke-test runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libgl1 libvulkan1 libx11-6 libxext6 libxrender1 libxcb1 libfontconfig1
+
+      - name: Download upstream Linux base AppImage and appimagetool
+        run: |
+          mkdir -p build
+          curl -fL -o build/upstream.AppImage \
+            "https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/download/v0.5.7/DKB-Setup-0.5.7%2B024891d-x86_64.AppImage"
+          chmod +x build/upstream.AppImage
+          (cd build && ./upstream.AppImage --appimage-extract)
+          mv build/squashfs-root build/upstream-linux
+          curl -fL -o build/appimagetool-x86_64.AppImage \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          chmod +x build/appimagetool-x86_64.AppImage
+
+      - name: Build Low-Spec Linux runtime & package (.tar.gz + .AppImage)
+        run: |
+          python3 tools/make_lowspec_linux.py \
+            --upstream-base build/upstream-linux \
+            --out dist-linux \
+            --update-repo "${{ github.repository }}" \
+            --appimagetool build/appimagetool-x86_64.AppImage
+
+      - name: Verify unpacked RecompLauncher-style layout and selftest
+        run: |
+          test -s dist-linux/DKB-LowSpec-Setup-linux/runtime/libtotkrt.a
+          test -f dist-linux/DKB-LowSpec-Setup-linux/recomplauncher.json
+          (cd /tmp && env -u APPIMAGE xvfb-run -a "$GITHUB_WORKSPACE/dist-linux/DKB-LowSpec-Setup-linux/AppRun" --selftest)
+
+      - name: Smoke-test AppImage selftest
+        run: |
+          APPIMG="$(ls dist-linux/DKB-LowSpec-Setup-v*-x86_64.AppImage)"
+          xvfb-run -a "$APPIMG" --appimage-extract-and-run --selftest
+
+      - name: Upload Linux build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DKB-LowSpec-Linux-x86_64
+          path: |
+            dist-linux/DKB-LowSpec-Setup-v*-linux-x86_64.tar.gz
+            dist-linux/DKB-LowSpec-Setup-v*-x86_64.AppImage
+
+      - name: Attach assets to release (if requested)
+        if: inputs.attach_to_release && inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" \
+            dist-linux/DKB-LowSpec-Setup-v*-linux-x86_64.tar.gz \
+            dist-linux/DKB-LowSpec-Setup-v*-x86_64.AppImage \
+            --clobber

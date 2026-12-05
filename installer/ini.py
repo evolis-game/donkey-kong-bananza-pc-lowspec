@@ -20,6 +20,34 @@ NEED_SHARED_FONTS = ('ko', 'zh-Hans', 'zh-Hant')
 ACTIVE = re.compile(r'^(\s*)(?:totk_)?lang(\s*=\s*)(.*?)(\s*)$', re.IGNORECASE)
 COMMENTED = re.compile(r'^\s*[#;]\s*(?:totk_)?lang\s*=.*$', re.IGNORECASE)
 SECTION = re.compile(r'^\s*\[(.*)\]\s*$')
+DECK_DEFAULTS = {'window_size': '1280x800', 'output_res': '1280x800', 'vk_present': 'mailbox', 'fps_limit': '30'}
+
+
+def is_steam_deck() -> bool:
+    """True on Valve Steam Deck (SteamOS Jupiter/Galileo); always False on Windows."""
+    if os.name == 'nt':
+        return False
+    if os.environ.get('SteamDeck') == '1':
+        return True
+    prod = Path('/sys/class/dmi/id/product_name')
+    if prod.is_file():
+        try:
+            return prod.read_text(encoding='utf-8', errors='ignore').strip() in {'Jupiter', 'Galileo'}
+        except OSError:
+            pass
+    return False
+
+
+def apply_deck_defaults(text: str) -> str:
+    """Tune a fresh dkb.ini for Steam Deck (1280x800 16:10, mailbox, 30 FPS base + 2x FG)."""
+    kv_re = re.compile(r'^(\s*)([A-Za-z0-9_]+)(\s*=\s*)(.*?)(\s*)$')
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = kv_re.match(line)
+        if m and m.group(2).lower() in DECK_DEFAULTS:
+            k = m.group(2)
+            lines[i] = f'{m.group(1)}{k}{m.group(3)}{DECK_DEFAULTS[k.lower()]}'
+    return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
 
 
 def canonical_language(lang):
@@ -68,6 +96,8 @@ def write(dest, lang, example=None, name='totk.ini', fallback=None):
         text = (path if path.is_file() else old).read_text(encoding='utf-8-sig')
     elif example and Path(example).is_file():
         text = Path(example).read_text(encoding='utf-8')
+        if is_steam_deck():
+            text = apply_deck_defaults(text)
     else:
         text = ''
     new = set_language(text, lang)

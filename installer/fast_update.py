@@ -24,6 +24,7 @@ LINK_LIBS = [
     '-lwinmm', '-lvulkan-1', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a',
     '-l:libc++.a', '-l:libc++abi.a', '-l:libunwind.a', '-l:libwinpthread.a',
 ]
+LINUX_LINK_LIBS = ['-lvulkan', '-lSDL3', '-l:libopus.a', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-lm', '-lpthread', '-ldl']
 PRESERVED_KEYS = {'lang', 'totk_lang'}
 LEGACY_AUTO_KEYS = {'astc_bc': {'1'}, 'replay_threads': {'2'}}
 _NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
@@ -110,7 +111,7 @@ def merge_ini(dest_ini: Path, defaults_ini: Path):
     os.replace(tmp, dest_ini)
 
 
-def relink_exe(dest: Path, patch_dir: Path, clang: Path, deps_lib: Path):
+def relink_exe(dest: Path, patch_dir: Path, clang: Path, deps_lib: Path, sysroot: Path | None = None):
     cache = dest / '.update-cache'
     objs = []
     for sub in ('main', 'sdk'):
@@ -130,30 +131,47 @@ def relink_exe(dest: Path, patch_dir: Path, clang: Path, deps_lib: Path):
     if not lib.is_file():
         raise RuntimeError(f'Missing libtotkrt.a in patch: {lib}')
     totk_o = patch_dir / 'totk.o'
-    if totk_o.is_file():
+    if os.name == 'nt' and totk_o.is_file():
         objs.append(totk_o)
 
-    out_tmp = dest / 'dkb.exe.new'
+    exe_name = 'dkb.exe' if os.name == 'nt' else 'dkb'
+    out_tmp = dest / f'{exe_name}.new'
     rsp = cache / 'link_update.rsp'
     rsp.write_text('\n'.join(str(o).replace('\\', '/') for o in objs) + '\n', encoding='utf-8')
 
-    cmd = [
-        str(clang),
-        '-fuse-ld=lld',
-        '-Wl,--stack,16777216',
-        f'@{rsp}',
-        '-Wl,--whole-archive', str(lib), '-Wl,--no-whole-archive',
-        '-L', str(deps_lib),
-        *LINK_LIBS,
-        '-o', str(out_tmp),
-    ]
-    print('Relinking dkb.exe...')
+    if os.name == 'nt':
+        cmd = [
+            str(clang),
+            '-fuse-ld=lld',
+            '-Wl,--stack,16777216',
+            f'@{rsp}',
+            '-Wl,--whole-archive', str(lib), '-Wl,--no-whole-archive',
+            '-L', str(deps_lib),
+            *LINK_LIBS,
+            '-o', str(out_tmp),
+        ]
+    else:
+        cmd = [str(clang)]
+        if sysroot and sysroot.is_dir():
+            cmd += ['--target=x86_64-linux-gnu', f'--sysroot={sysroot}']
+        cmd += [
+            '-fuse-ld=lld', '-no-pie', '-Wl,-z,noexecstack', '-Wl,-rpath,$ORIGIN',
+            f'@{rsp}',
+            '-Wl,--whole-archive', str(lib), '-Wl,--no-whole-archive',
+        ]
+        if deps_lib and deps_lib.is_dir():
+            cmd += ['-L', str(deps_lib)]
+        cmd += [*LINUX_LINK_LIBS, '-o', str(out_tmp)]
+
+    print(f'Relinking {exe_name}...')
     subprocess.run(cmd, check=True, creationflags=_NO_WINDOW)
-    os.replace(out_tmp, dest / 'dkb.exe')
+    if os.name != 'nt':
+        out_tmp.chmod(0o755)
+    os.replace(out_tmp, dest / exe_name)
 
 
 def relink_from_setup(setup_root: Path, dest: Path) -> bool:
-    """Relink dest/dkb.exe offline using runtime/libtotkrt.a shipped beside DKB-Setup.exe."""
+    """Relink dest/dkb(.exe) offline using runtime/libtotkrt.a shipped beside DKB-Setup."""
     ver_file = setup_root / 'VERSION'
     if not ver_file.is_file():
         return False
@@ -174,16 +192,19 @@ def relink_from_setup(setup_root: Path, dest: Path) -> bool:
     if not ((rt_dir / 'libtotkrt.a').is_file() and clang.is_file() and deps_lib.is_dir()):
         return False
 
+    sysroot = setup_root / 'llvm' / 'sysroot' if os.name != 'nt' else None
     merge_ini(dest / 'dkb.ini', setup_root / 'dkb.ini.example')
-    relink_exe(dest, rt_dir, clang, deps_lib)
+    relink_exe(dest, rt_dir, clang, deps_lib, sysroot=sysroot)
 
-    copies = (
+    copies = [
         (rt_dir / 'dkb.ico', dest / 'dkb.ico'),
         (setup_root / 'bin' / ('totk_xlate.exe' if os.name == 'nt' else 'totk_xlate'),
          dest / ('totk_xlate.exe' if os.name == 'nt' else 'totk_xlate')),
         (setup_root / 'bin' / 'totk_xlate.id', dest / 'totk_xlate.id'),
         (setup_root / 'installer' / 'fast_update.py', dest / 'fast_update.py'),
-    )
+    ]
+    if os.name != 'nt':
+        copies.append((setup_root / 'bin' / 'libSDL3.so.0', dest / 'libSDL3.so.0'))
     for src, dst in copies:
         if src.is_file():
             shutil.copy2(src, dst)
