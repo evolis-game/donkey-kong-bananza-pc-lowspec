@@ -32,23 +32,26 @@ jobs:
 
       - name: Download upstream Linux base AppImage and appimagetool
         run: |
-          mkdir -p build
-          curl -fL -o build/upstream.AppImage \
+          WORK="${{ runner.temp }}/dkb-linux-build"
+          mkdir -p "$WORK"
+          curl -fL -o "$WORK/upstream.AppImage" \
             "https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/download/v0.5.7/DKB-Setup-0.5.7%2B024891d-x86_64.AppImage"
-          chmod +x build/upstream.AppImage
-          (cd build && ./upstream.AppImage --appimage-extract)
-          mv build/squashfs-root build/upstream-linux
-          curl -fL -o build/appimagetool-x86_64.AppImage \
+          chmod +x "$WORK/upstream.AppImage"
+          (cd "$WORK" && ./upstream.AppImage --appimage-extract)
+          mv "$WORK/squashfs-root" "$WORK/upstream-linux"
+          ls -la "$WORK/upstream-linux/llvm/sysroot/usr/include" || true
+          curl -fL -o "$WORK/appimagetool-x86_64.AppImage" \
             "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
-          chmod +x build/appimagetool-x86_64.AppImage
+          chmod +x "$WORK/appimagetool-x86_64.AppImage"
 
       - name: Build Low-Spec Linux runtime & package (.tar.gz + .AppImage)
         run: |
+          WORK="${{ runner.temp }}/dkb-linux-build"
           python3 tools/make_lowspec_linux.py \
-            --upstream-base build/upstream-linux \
+            --upstream-base "$WORK/upstream-linux" \
             --out dist-linux \
             --update-repo "${{ github.repository }}" \
-            --appimagetool build/appimagetool-x86_64.AppImage
+            --appimagetool "$WORK/appimagetool-x86_64.AppImage"
 
       - name: Verify unpacked RecompLauncher-style layout and selftest
         run: |
