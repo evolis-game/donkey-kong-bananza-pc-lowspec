@@ -30,16 +30,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth libgl1 libvulkan1 libx11-6 libxext6 libxrender1 libxcb1 libfontconfig1
 
-      - name: Download upstream Linux base AppImage and appimagetool
+      - name: Download upstream Linux base AppImage, sniper SDK, and appimagetool
         run: |
           WORK="${{ runner.temp }}/dkb-linux-build"
-          mkdir -p "$WORK"
+          mkdir -p "$WORK" "$WORK/sniper-sysroot"
           curl -fL -o "$WORK/upstream.AppImage" \
             "https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/download/v0.5.7/DKB-Setup-0.5.7%2B024891d-x86_64.AppImage"
           chmod +x "$WORK/upstream.AppImage"
           (cd "$WORK" && ./upstream.AppImage --appimage-extract)
           mv "$WORK/squashfs-root" "$WORK/upstream-linux"
-          ls -la "$WORK/upstream-linux/llvm/sysroot/usr/include" || true
+          curl -fL -o "$WORK/sniper-sdk.tar.gz" \
+            "https://repo.steampowered.com/steamrt-images-sniper/snapshots/3.0.20261021.266025/com.valvesoftware.SteamRuntime.Sdk-amd64%2Ci386-sniper-sysroot.tar.gz"
+          tar -xf "$WORK/sniper-sdk.tar.gz" -C "$WORK/sniper-sysroot" \
+            usr/include usr/lib/x86_64-linux-gnu usr/lib/gcc/x86_64-linux-gnu lib/x86_64-linux-gnu lib64
+          export WORK="${{ runner.temp }}/dkb-linux-build"
+          python3 -c '
+          import os, pathlib
+          root = pathlib.Path(os.environ["WORK"]) / "sniper-sysroot"
+          for p in root.rglob("*"):
+              if p.is_symlink() and os.readlink(p).startswith("/"):
+                  target = root / os.readlink(p).lstrip("/")
+                  p.unlink()
+                  p.symlink_to(os.path.relpath(target, p.parent))
+          '
           curl -fL -o "$WORK/appimagetool-x86_64.AppImage" \
             "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
           chmod +x "$WORK/appimagetool-x86_64.AppImage"
@@ -49,6 +62,7 @@ jobs:
           WORK="${{ runner.temp }}/dkb-linux-build"
           python3 tools/make_lowspec_linux.py \
             --upstream-base "$WORK/upstream-linux" \
+            --build-sysroot "$WORK/sniper-sysroot" \
             --out dist-linux \
             --update-repo "${{ github.repository }}" \
             --appimagetool "$WORK/appimagetool-x86_64.AppImage"

@@ -39,10 +39,10 @@ Terminal=false
 """
 
 
-def build_runtime_lib(repo: Path, upstream_base: Path, out_dir: Path) -> Path:
+def build_runtime_lib(repo: Path, upstream_base: Path, out_dir: Path, build_sysroot: Path | None = None) -> Path:
     py = upstream_base / 'python' / 'bin' / 'python3'
     llvm = upstream_base / 'llvm'
-    sysroot = llvm / 'sysroot'
+    sysroot = build_sysroot.resolve() if build_sysroot else (llvm / 'sysroot')
     deps = upstream_base / 'runtime' / 'deps'
     ninja = upstream_base / 'bin' / 'ninja'
 
@@ -156,13 +156,14 @@ def main():
     ap.add_argument('--out', type=Path, default=ROOT / 'dist-linux', help='Output directory')
     ap.add_argument('--version', default=(ROOT / 'VERSION').read_text(encoding='utf-8').strip())
     ap.add_argument('--update-repo', help='Public GitHub owner/repo for updates')
+    ap.add_argument('--build-sysroot', type=Path, help='Full Steam Runtime 3 sniper sysroot for compiling runtime/')
     ap.add_argument('--appimagetool', type=Path, help='Optional path to appimagetool-x86_64.AppImage')
     args = ap.parse_args()
 
     out = args.out.resolve()
     upstream = args.upstream_base.resolve()
     rt_out = out / 'rtlib-build'
-    lib = build_runtime_lib(ROOT, upstream, rt_out)
+    lib = build_runtime_lib(ROOT, upstream, rt_out, args.build_sysroot)
 
     safe_ver = args.version.replace('+', '-')
     stage = out / 'DKB-LowSpec-Setup-linux'
