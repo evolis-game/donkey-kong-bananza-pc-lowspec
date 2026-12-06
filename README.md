@@ -2,7 +2,7 @@
 
 🌐 **Languages**: **English** | [Français (README.fr.md)](README.fr.md)
 
-<a href="https://recomplauncher.com/game/donkey-kong-bananza-pc-lowspec"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a> <a href="https://discord.gg/FTufkEZ3W"><img alt="Join Discord" src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="48"></a>
+<a href="https://recomplauncher.com/game/donkey-kong-bananza-pc-lowspec"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a> <a href="https://discord.gg/7nsSFYXFt4"><img alt="Join Discord" src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="48"></a>
 
 An optimized, beginner-friendly, **one-click Windows installer & 3-second fast updater** for the native PC static recompilation port of **Donkey Kong Bananza** (`dkb-pc-recomp`).  
 Delivering smooth **1080p 50–60 FPS** gameplay on modest laptops and **integrated graphics (iGPUs) without a dedicated GPU**. Compatible with **RecompLauncher** (`recomplauncher.json` included).
