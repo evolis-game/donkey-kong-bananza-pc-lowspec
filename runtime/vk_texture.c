@@ -688,6 +688,9 @@ static void sweep_released(void) {
 #define PRESSURE_STEP 64
 static int vram_pressure = -1;
 static uint64_t n_pressure_drops;
+static int uma_ram_pressure_logged;
+static int uma_ram_state;             // 0: ok, 1: pressure (<2 GiB free or >=85%), 2: emergency (<1 GiB or >=92%)
+static uint64_t uma_ram_last_ep;
 
 static void sweep_pressure(void) {   // tex_lock held
     if (vram_pressure < 0) {
@@ -699,8 +702,29 @@ static void sweep_pressure(void) {   // tex_lock held
     if (!vram_pressure || !rel_head || submit_epoch & 1 || tex_frozen) return;   // the budget query every 2 submits
     uint64_t used, budget;
     int exact;
-    if (!vk_mem_vram(&used, &budget, &exact) || used <= budget / 100 * (uint64_t)vram_pressure) return;
-    int emergency = used > budget / 100 * ((uint64_t)vram_pressure + 5);
+    int vram_hit = vk_mem_vram(&used, &budget, &exact) && used > budget / 100 * (uint64_t)vram_pressure;
+    int emergency = vram_hit && used > budget / 100 * ((uint64_t)vram_pressure + 5);
+    VkCtx *c = vk_ctx();
+    if (c && c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+        if (!uma_ram_last_ep || (uint64_t)submit_epoch - uma_ram_last_ep >= 16) {
+            uma_ram_last_ep = (uint64_t)submit_epoch;
+            float sys_used = 0.0f, sys_total = 0.0f, proc_mb = 0.0f;
+            plat_mem_info(&sys_used, &sys_total, &proc_mb);
+            if (sys_total > 0.0f) {
+                float avail = sys_total - sys_used;
+                float pct = sys_used * 100.0f / sys_total;
+                uma_ram_state = (avail < 1024.0f || pct >= 92.0f) ? 2 : (avail < 2048.0f || pct >= 85.0f) ? 1 : 0;
+                if (uma_ram_state && !uma_ram_pressure_logged) {
+                    uma_ram_pressure_logged = 1;
+                    rt_log("vk: UMA system RAM pressure (%.0f/%.0f MiB used, %.0f MiB free): dropping released textures",
+                           sys_used, sys_total, avail);
+                }
+            }
+        }
+        if (uma_ram_state >= 1) vram_hit = 1;
+        if (uma_ram_state >= 2) emergency = 1;
+    }
+    if (!vram_hit) return;
     int dropped = 0;
     for (Tex *e = rel_head, *next; e && dropped < PRESSURE_STEP; e = next) {
         next = e->rel_next;

@@ -2792,17 +2792,46 @@ static void warm_builder(void *arg) {
 
 static void lb_start(const uint32_t pr_hist[16], const uint32_t fs_hist[4]);
 
+static int pipe_prebuild_enabled(const char **why) {
+    const char *e = cfg_get("TOTK_PIPE_PREBUILD");
+    if (e && *e) {
+        int on = strcmp(e, "0") != 0;
+        *why = on ? "TOTK_PIPE_PREBUILD=1" : "TOTK_PIPE_PREBUILD=0";
+        return on;
+    }
+    float used_mb = 0.0f, total_mb = 0.0f, proc_mb = 0.0f;
+    plat_mem_info(&used_mb, &total_mb, &proc_mb);
+    if (vk_caps.gpl && (vk_caps.intel || (total_mb > 0.0f && total_mb <= 12288.0f))) {
+        *why = vk_caps.intel ? "auto: Intel + GPL fast-link" : "auto: low-RAM + GPL fast-link";
+        return 0;
+    }
+    *why = "auto";
+    return 1;
+}
+
 void vk_pipeline_prewarm(void) {
     const char *gpu = rt_config()->gpu;
     uint32_t pr_hist[16] = {0}, fs_hist[4] = {0};   // library state of the recorded pipelines (lb_start)
     if (!A.on || (gpu && !strcmp(gpu, "null"))) return;
-    if (!cfg_bool("TOTK_PIPE_PREBUILD")) {   // prebuild_start logs the off case
+    const char *pe_cfg = cfg_get("TOTK_PIPE_PREBUILD");
+    if (pe_cfg && *pe_cfg && !strcmp(pe_cfg, "0")) {   // prebuild_start logs the off case
         if (ensure_init()) lb_start(pr_hist, fs_hist);
         return;
     }
     double t0 = now_ms();
     K.warm = 1;
-    if (!ensure_init() || !K.file_n) {
+    if (!ensure_init()) return;
+    const char *why = NULL;
+    if (!pipe_prebuild_enabled(&why)) {
+        plat_mutex_lock(&P.lock);
+        rt_log("vk_pipeline: prewarm skipped (%s); %zu records link on demand via GPL", why, K.file_n);
+        free(K.file);
+        K.file = NULL;
+        plat_mutex_unlock(&P.lock);
+        lb_start(pr_hist, fs_hist);
+        return;
+    }
+    if (!K.file_n) {
         rt_log("vk_pipeline: prewarm: no pipeline keys (%s)", K.path[0] ? K.path : "<none>");
         if (P.ready) lb_start(pr_hist, fs_hist);
         return;
@@ -2898,8 +2927,10 @@ void vk_pipeline_prewarm(void) {
 static void prebuild_start(void) {
     plat_mutex_lock(&P.lock);
     if (K.file && !K.warm) {
+        const char *pe = cfg_get("TOTK_PIPE_PREBUILD");
+        int exp_off = pe && *pe && !strcmp(pe, "0");
         rt_log("vk_pipeline: prebuild off%s; %zu records not built",
-               !cfg_bool("TOTK_PIPE_PREBUILD") ? " (TOTK_PIPE_PREBUILD=0)" : " (no boot prewarm)", K.file_n);
+               exp_off ? " (TOTK_PIPE_PREBUILD=0)" : " (no boot prewarm)", K.file_n);
         free(K.file);
         K.file = NULL;
     }

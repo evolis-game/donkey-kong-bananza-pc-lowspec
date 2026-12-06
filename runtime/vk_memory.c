@@ -1601,10 +1601,10 @@ static void mirror_mode(int discrete, uint32_t vendor) {
     const char *g = cfg_get("TOTK_MIRROR_GAP");
     mirror_gap = g && *g ? atoi(g) : 2;
     if (mirror_gap < 0) mirror_gap = 0;
-    // Submissions a region stays unwritten before it is frozen. 60 rather than 300: in a fight 100 of the 257 MiB
-    // queried a frame lay in regions idle for 30-299 submissions, and a thaw by a write costs about 60 us.
+    // Submissions a region stays unwritten before it is frozen. 25 rather than 60/300: freezes idle 2 MiB regions ~2.4x
+    // faster to cut empty GetWriteWatch scans on Windows, while a thaw by a write only costs about 60 us.
     const char *fi = cfg_get("TOTK_FREEZE_IDLE");
-    freeze_idle = fi && *fi ? atoi(fi) : 60;
+    freeze_idle = fi && *fi ? atoi(fi) : 25;
     if (freeze_idle < 0) freeze_idle = 0;
     const char *sh = cfg_get("TOTK_SHADOW");
 #if defined(_WIN32) || defined(__APPLE__)

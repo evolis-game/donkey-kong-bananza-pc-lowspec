@@ -46,7 +46,9 @@ replay_async = 1
 lib_prebuild = 0
 # lib_prebuild_threads = 4
 # Build known pipelines ahead of time (pipelines still build lazily in the background with pipe_skip = fullscreen).
-pipe_prebuild = 1
+# Auto (unset) skips full boot prebuild on Intel GPUs or <= 12 GiB RAM when GPL fast-link is enabled,
+# preventing ~5 GiB of driver RAM bloat on 16 GiB laptops. Set 1 or 0 to override.
+# pipe_prebuild = 1
 # Threads that translate known shaders at start (1 to 64; default: half the CPU threads, at most 16).
 # prewarm_xlate = 8
 # Vulkan graphics pipeline library, 0 or 1. Default: on, except on AMD's driver for RDNA 1 and 2 (RX 5000 and 6000).
