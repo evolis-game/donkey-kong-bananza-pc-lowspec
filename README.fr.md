@@ -2,7 +2,7 @@
 
 🌐 **Langues** : [English (README.md)](README.md) | **Français**
 
-<a href="https://recomplauncher.com/game/donkey-kong-bananza-pc-lowspec"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a> <a href="https://discord.gg/7nsSFYXFt4"><img alt="Rejoindre Discord" src="https://img.shields.io/badge/Discord-Rejoindre%20la%20communaut%C3%A9-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="48"></a>
+<a href="https://recomplauncher.com/game/donkey-kong-bananza-pc-lowspec"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a> <a href="https://discord.gg/NekuW7XKty"><img alt="Rejoindre Discord" src="https://img.shields.io/badge/Discord-Rejoindre%20la%20communaut%C3%A9-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="48"></a>
 
 Installateur Windows en **1 clic** et outil de mise à jour en **3 secondes** pour le portage PC natif de **Donkey Kong Bananza** (`dkb-pc-recomp`).  
 Spécialement optimisé pour jouer en **1080p à 50–60 FPS** sur **PC légers, ordinateurs portables et cartes graphiques intégrées (iGPU) sans GPU dédié**. Compatible avec **RecompLauncher** (`recomplauncher.json` inclus).
