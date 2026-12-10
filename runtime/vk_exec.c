@@ -1968,8 +1968,7 @@ static int par_threads(void) {
     if (par_mode < 0) {
         const char *e = cfg_get("TOTK_REPLAY_THREADS");
         uint32_t cpus = plat_cpu_usable();
-        int igpu = vk_ctx() && vk_ctx()->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-        par_mode = e && *e ? atoi(e) : igpu ? (cpus >= 8 ? 4 : 0) : cpus >= 12 ? 6 : cpus >= 8 ? 4 : 0;
+        par_mode = e && *e ? atoi(e) : cpus >= 12 ? 6 : cpus >= 8 ? 4 : 0;
         if (par_mode < 0) par_mode = 0;
         if (par_mode) rt_log("vk: passes of %d or more draws are recorded in slices of up to %d draws into secondary command buffers "
                              "(TOTK_REPLAY_THREADS=%d%s: recorded by that many threads)", PAR_MIN_DRAWS, PAR_SLICE_DRAWS, par_mode,

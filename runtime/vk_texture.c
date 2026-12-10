@@ -686,6 +686,7 @@ static void sweep_released(void) {
 // lives only in its image; dropping it brought the texture back empty (black flashes in a Depths boss fight, ~170
 // "left uninitialised" aliases a minute).
 #define PRESSURE_STEP 64
+#define PRESSURE_STEP_EMERGENCY 256
 static int vram_pressure = -1;
 static uint64_t n_pressure_drops;
 static int uma_ram_pressure_logged;
@@ -725,8 +726,8 @@ static void sweep_pressure(void) {   // tex_lock held
         if (uma_ram_state >= 2) emergency = 1;
     }
     if (!vram_hit) return;
-    int dropped = 0;
-    for (Tex *e = rel_head, *next; e && dropped < PRESSURE_STEP; e = next) {
+    int dropped = 0, limit = emergency ? PRESSURE_STEP_EMERGENCY : PRESSURE_STEP;
+    for (Tex *e = rel_head, *next; e && dropped < limit; e = next) {
         next = e->rel_next;
         if (!emergency && (!e->pub.mirrored || e->pub.gpu_owned || e->gpu_dirty)) continue;
         destroy_tex(e);

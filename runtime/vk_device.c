@@ -446,11 +446,19 @@ static int create_device(void) {
     g_vk.min_imported_host_alignment = (uint32_t)emh.minImportedHostPointerAlignment;
     vk_caps_init(&g_vk);
 
+    uint64_t dev_local = 0;
+    for (uint32_t h = 0; h < g_vk.mem_props.memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++)
+        if (g_vk.mem_props.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            dev_local += g_vk.mem_props.memoryHeaps[h].size;
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.device, .instance = g_vk.instance,
                                  .vulkanApiVersion = VK_API_VERSION_1_3,
                                  .flags = (g_vk.has_buffer_device_address ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0) |
                                           (g_vk.has_memory_budget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0),
                                  .pDeviceMemoryCallbacks = vk_headroom_callbacks()};
+    if (dev_local > 0 && dev_local <= (6400ull << 20)) {
+        ai.preferredLargeHeapBlockSize = 64ull << 20;
+        rt_log("vk: VMA block size set to 64 MiB for <=6 GiB VRAM (device-local %.0f MiB)", dev_local / 1048576.0);
+    }
     if ((r = vmaCreateAllocator(&ai, &g_vk.vma)) != VK_SUCCESS) { rt_log("vk: vmaCreateAllocator failed (%d)", (int)r); return 0; }
 
     VkSemaphoreTypeCreateInfo st = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,

@@ -408,9 +408,16 @@ static int record(VkImage src, VkFormat fmt, int w, int h, const int crop[4]) {
     int hitch = S.last_at && fg_pace_hitch(gap);
     S.last_at = now;
     log_stats(now);
-    if (gap && !hitch) S.interval = fg_pace_interval(S.interval, gap);
+    if (gap && !hitch) {
+        if (S.eff_cap < S.mult && S.interval > 0 && gap > S.interval * 2) S.interval = fg_pace_interval(0, gap);
+        else S.interval = fg_pace_interval(S.interval, gap);
+    }
     if (S.w && ((uint32_t)cw != S.w || (uint32_t)ch != S.h)) S.crop++;
-    if (hitch) S.hitch++;
+    if (hitch) {
+        S.hitch++;
+        S.interval = 0;
+        S.eff_cap = S.mult;
+    }
     if (!ensure_images(c, (uint32_t)cw, (uint32_t)ch)) return 0;
     int blend = S.have_prev && !hitch;   // ensure_images cleared have_prev on a new size
     double hz = gfx_window_refresh_hz();

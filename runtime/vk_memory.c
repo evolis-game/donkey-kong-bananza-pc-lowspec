@@ -1949,9 +1949,22 @@ static void mirror_create(PoolRec *r) {
     if (!alone) return refuse(r, MR_OVERLAP, "it overlaps another pool");
     uint64_t r0 = r->import_lo >> SNAP_SHIFT, r1 = (r->import_hi - 1) >> SNAP_SHIFT;
     if (r1 >= SNAP_REGIONS) return refuse(r, MR_UNTRACKED, "outside the write-watched address space");
+    uint64_t dev_local = 0;
+    for (uint32_t h = 0; h < c->mem_props.memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++)
+        if (c->mem_props.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            dev_local += c->mem_props.memoryHeaps[h].size;
+    int low_vram_dgpu = dev_local > 0 && dev_local <= (4608ull << 20);
+    if (low_vram_dgpu) {
+        if (n > (64ull << 20))
+            return refuse(r, MR_BUDGET, "pool exceeds 64 MiB mirror cap on <=4.5 GiB GPU");
+        int64_t live = __atomic_load_n(&m_live_bytes, __ATOMIC_RELAXED);
+        if ((live > 0 ? (uint64_t)live : 0ull) + n > (256ull << 20))
+            return refuse(r, MR_BUDGET, "live mirrors exceed 256 MiB cap on <=4.5 GiB GPU");
+    }
     uint64_t used, budget;
     int exact;
-    if (vk_mem_vram(&used, &budget, &exact) && used + n + budget / 8 > budget) {
+    if (vk_mem_vram(&used, &budget, &exact) &&
+        (low_vram_dgpu ? used + n > budget / 100 * 65 : used + n + budget / 8 > budget)) {
         char why[128];
         snprintf(why, sizeof why, "its %.1f MiB mirror does not fit the VRAM budget (%.0f of %.0f MiB in use)",
                  n / 1048576.0, used / 1048576.0, budget / 1048576.0);

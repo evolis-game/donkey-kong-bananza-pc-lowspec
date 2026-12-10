@@ -20,7 +20,7 @@ NEED_SHARED_FONTS = ('ko', 'zh-Hans', 'zh-Hant')
 ACTIVE = re.compile(r'^(\s*)(?:totk_)?lang(\s*=\s*)(.*?)(\s*)$', re.IGNORECASE)
 COMMENTED = re.compile(r'^\s*[#;]\s*(?:totk_)?lang\s*=.*$', re.IGNORECASE)
 SECTION = re.compile(r'^\s*\[(.*)\]\s*$')
-DECK_DEFAULTS = {'window_size': '1280x800', 'output_res': '1280x800', 'vk_present': 'mailbox', 'fps_limit': '30'}
+DECK_DEFAULTS = {'window_size': '1280x800', 'output_res': '1280x800', 'vk_present': 'immediate', 'fps_limit': '60'}
 
 
 def is_steam_deck() -> bool:
@@ -39,7 +39,7 @@ def is_steam_deck() -> bool:
 
 
 def apply_deck_defaults(text: str) -> str:
-    """Tune a fresh dkb.ini for Steam Deck (1280x800 16:10, mailbox, 30 FPS base + 2x FG)."""
+    """Tune a fresh dkb.ini for Steam Deck (1280x800 16:10, immediate, 60 FPS cap + 2x FG)."""
     kv_re = re.compile(r'^(\s*)([A-Za-z0-9_]+)(\s*=\s*)(.*?)(\s*)$')
     lines = text.splitlines()
     for i, line in enumerate(lines):

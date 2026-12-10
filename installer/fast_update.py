@@ -26,7 +26,7 @@ LINK_LIBS = [
 ]
 LINUX_LINK_LIBS = ['-lvulkan', '-lSDL3', '-l:libopus.a', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-lm', '-lpthread', '-ldl']
 PRESERVED_KEYS = {'lang', 'totk_lang'}
-LEGACY_AUTO_KEYS = {'astc_bc': {'1'}, 'replay_threads': {'2'}, 'pipe_prebuild': {'1'}}
+LEGACY_AUTO_KEYS = {'astc_bc': {'1'}, 'replay_threads': {'2'}, 'pipe_prebuild': {'1'}, 'split_us': {'1000'}}
 _NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 
 
