@@ -404,9 +404,13 @@ static void init_image(Tex *e, VkCommandBuffer cb) {
     }
 }
 
+#define PRESSURE_STEP 64
+#define PRESSURE_STEP_EMERGENCY 256
+static void destroy_tex(Tex *e);
+
 // defer_init: the caller records the image's first transition (init_image or alias_copy).
 static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
-    static volatile int32_t n_unmapped, n_unsupported, n_failed, n_unbound, n_thick;
+    static volatile int32_t n_unmapped, n_unsupported, n_failed, n_unbound, n_thick, n_oom_rec;
     VkCtx *c = vk_ctx();
     const nvn_texdesc *d = &t->d;
     if (!c || d->target == NVN_TEXTURE_TARGET_BUFFER) return NULL;
@@ -552,6 +556,30 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
         if (!img) {
             VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
             r = vmaCreateImage(c->vma, &ci, &ai, &img, &e->alloc, NULL);
+            if (r != VK_SUCCESS) img = VK_NULL_HANDLE;
+        }
+        if (!img && (r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY)) {
+            VkResult orig_r = r;
+            vk_mem_collect();
+            if (!tex_frozen && rel_head) {
+                int dropped = 0;
+                for (Tex *re = rel_head, *rn; re && dropped < PRESSURE_STEP_EMERGENCY; re = rn) {
+                    rn = re->rel_next;
+                    destroy_tex(re);
+                    dropped++;
+                }
+                vk_mem_collect();
+            }
+            VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+            r = vmaCreateImage(c->vma, &ci, &ai, &img, &e->alloc, NULL);
+            if (r != VK_SUCCESS) img = VK_NULL_HANDLE;
+            if (!img && r == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+                VmaAllocationCreateInfo fai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST};
+                r = vmaCreateImage(c->vma, &ci, &fai, &img, &e->alloc, NULL);
+                if (r != VK_SUCCESS) img = VK_NULL_HANDLE;
+            }
+            if (img)
+                log_limited(&n_oom_rec, "image creation OOM (%d) recovered (%ux%ux%u fmt %#x)", (int)orig_r, w, h, depth, d->format);
         }
         if (r != VK_SUCCESS) {
             log_limited(&n_failed, "image creation failed (%d): nvn fmt %#x %ux%ux%u target %d levels %u layers %u", (int)r,
@@ -685,8 +713,6 @@ static void sweep_released(void) {
 // that come back intact are dropped: mirrored ones the GPU never wrote, re-uploaded from their storage. A render target
 // lives only in its image; dropping it brought the texture back empty (black flashes in a Depths boss fight, ~170
 // "left uninitialised" aliases a minute).
-#define PRESSURE_STEP 64
-#define PRESSURE_STEP_EMERGENCY 256
 static int vram_pressure = -1;
 static uint64_t n_pressure_drops;
 static int uma_ram_pressure_logged;
@@ -706,7 +732,8 @@ static void sweep_pressure(void) {   // tex_lock held
     int vram_hit = vk_mem_vram(&used, &budget, &exact) && used > budget / 100 * (uint64_t)vram_pressure;
     int emergency = vram_hit && used > budget / 100 * ((uint64_t)vram_pressure + 5);
     VkCtx *c = vk_ctx();
-    if (c && c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+    if (c) {
+        int is_igpu = c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
         if (!uma_ram_last_ep || (uint64_t)submit_epoch - uma_ram_last_ep >= 16) {
             uma_ram_last_ep = (uint64_t)submit_epoch;
             float sys_used = 0.0f, sys_total = 0.0f, proc_mb = 0.0f;
@@ -714,10 +741,13 @@ static void sweep_pressure(void) {   // tex_lock held
             if (sys_total > 0.0f) {
                 float avail = sys_total - sys_used;
                 float pct = sys_used * 100.0f / sys_total;
-                uma_ram_state = (avail < 1024.0f || pct >= 92.0f) ? 2 : (avail < 2048.0f || pct >= 85.0f) ? 1 : 0;
+                if (is_igpu)
+                    uma_ram_state = (avail < 1024.0f || pct >= 92.0f) ? 2 : (avail < 2048.0f || pct >= 85.0f) ? 1 : 0;
+                else
+                    uma_ram_state = (avail < 1024.0f || pct >= 92.0f) ? 2 : 0;
                 if (uma_ram_state && !uma_ram_pressure_logged) {
                     uma_ram_pressure_logged = 1;
-                    rt_log("vk: UMA system RAM pressure (%.0f/%.0f MiB used, %.0f MiB free): dropping released textures",
+                    rt_log("vk: system RAM pressure (%.0f/%.0f MiB used, %.0f MiB free): dropping released textures",
                            sys_used, sys_total, avail);
                 }
             }

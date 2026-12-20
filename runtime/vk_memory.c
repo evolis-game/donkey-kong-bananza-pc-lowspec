@@ -2724,8 +2724,13 @@ static void retire(VkCtx *c, int wait_all) {
     int k = 0;
     for (; k < ninflight; k++) {
         Batch *b = &inflight[k];
-        if (wait_all) vkWaitForFences(c->device, 1, &b->fence, VK_TRUE, UINT64_MAX);
-        else if (vkGetFenceStatus(c->device, b->fence) != VK_SUCCESS) break;
+        if (wait_all) {
+            VkResult wr = vkWaitForFences(c->device, 1, &b->fence, VK_TRUE, 5000000000ull);
+            if (wr != VK_SUCCESS) {
+                vk_device_fault_report(wr);
+                break;
+            }
+        } else if (vkGetFenceStatus(c->device, b->fence) != VK_SUCCESS) break;
         uint64_t v[2];
         if (b->timed && vkGetQueryPoolResults(c->device, up_pool, 2 * (uint32_t)b->ts, 2, sizeof v, v, sizeof v[0],
                                               VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && v[1] >= v[0]) {
@@ -2844,6 +2849,28 @@ void *vk_staging(VkDeviceSize size, VkBuffer *buf, VmaAllocation *alloc) {
     VkBuffer b;
     VmaAllocation a;
     VkResult r = vmaCreateBuffer(c->vma, &bi, &aci, &b, &a, &info);
+    if (r != VK_SUCCESS && aci.pool) {
+        aci.pool = VK_NULL_HANDLE;
+        r = vmaCreateBuffer(c->vma, &bi, &aci, &b, &a, &info);
+    }
+    if (r != VK_SUCCESS) {
+        plat_once(&cmd_once, cmd_init, NULL);
+        plat_rmutex_lock(&cmd_lock);
+        collect_locked(c);
+        if (ninflight) {
+            retire(c, 1);
+            collect_locked(c);
+        }
+        plat_rmutex_unlock(&cmd_lock);
+        aci.pool = VK_NULL_HANDLE;
+        VkResult r2 = vmaCreateBuffer(c->vma, &bi, &aci, &b, &a, &info);
+        if (r2 == VK_SUCCESS) {
+            static volatile int32_t stg_rec_logged;
+            if (plat_inc32(&stg_rec_logged) <= 4)
+                rt_log("vk: staging OOM (%llu bytes, err %d) recovered after draining uploads", (unsigned long long)size, (int)r);
+        }
+        r = r2;
+    }
     if (r != VK_SUCCESS) rt_fatal("vk: staging buffer of %llu bytes failed (%d)", (unsigned long long)size, (int)r);
     plat_add64(&up_bytes, (int64_t)bi.size);
     *buf = b;

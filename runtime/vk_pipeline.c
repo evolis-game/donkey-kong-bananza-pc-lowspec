@@ -2383,9 +2383,10 @@ static void pipe_worker(void *arg) {
     int me = (int)(intptr_t)arg;
     plat_mutex_lock(&P.lock);
     for (;;) {
-        // With 3 or more workers one never takes low-queue work, so a waiting draw's library starts at once
-        // (not with TOTK_PIPE_WAIT=draw).
-        while (!U.head && !A.head && !(A.low && (A.threads < 3 || !U.on || A.low_running < A.threads - 1))) {
+        // With 2 or more workers one never takes low-queue work, so a waiting draw's library (or draw miss) starts at
+        // once instead of starving behind slow background optimised rebuilds (e.g. Intel's 2-worker IGC cap; not with
+        // TOTK_PIPE_WAIT=draw).
+        while (!U.head && !A.head && !(A.low && (A.threads < 2 || !U.on || A.low_running < A.threads - 1))) {
             U.idle++;
             plat_cond_wait(&work_cv, &P.lock);
             U.idle--;
@@ -2512,25 +2513,48 @@ void vk_pipeline_async_enable(void) {
 
 int vk_pipeline_async_on(void) { return A.on; }
 
-// A draw needs a pipeline a prebuild job owns: the job moves to the draw queue, or its worker to normal priority.
-// Caller holds P.lock.
-static void promote(Pipe *p) {
+// A draw needs a pipeline a queued or running job owns: prebuild/low jobs move to the draw queue (front when a draw
+// is actively blocked waiting, tail otherwise) or raise their worker to normal priority; a waiting draw whose job is
+// already queued behind non-blocking misses in A.head jumps to the front. Caller holds P.lock.
+static void promote(Pipe *p, int urgent) {
     Job *j = p->job;
-    if (!j || !j->low) return;
-    j->low = 0, j->demanded = 1;
-    if (j->worker < 0) {
+    if (!j) return;
+    if (j->worker >= 0) {
+        if (j->low) j->low = 0, j->demanded = 1;
+        if (A.prio_low[j->worker]) {
+            A.prio_low[j->worker] = 0;
+            plat_thread_set_priority(A.thread[j->worker], PLAT_PRIO_NORMAL);
+        }
+        return;
+    }
+    if (j->low) {
+        j->low = 0, j->demanded = 1;
         if (j->prev) j->prev->next = j->next;
         else A.low = j->next;
         if (j->next) j->next->prev = j->prev;
         else A.low_tail = j->prev;
         j->next = j->prev = NULL;
-        if (A.tail) A.tail->next = j;
-        else A.head = j;
-        A.tail = j;
+        if (urgent) {
+            j->next = A.head;
+            A.head = j;
+            if (!A.tail) A.tail = j;
+        } else {
+            if (A.tail) A.tail->next = j;
+            else A.head = j;
+            A.tail = j;
+        }
         plat_cond_signal(&work_cv);
-    } else if (A.prio_low[j->worker]) {
-        A.prio_low[j->worker] = 0;
-        plat_thread_set_priority(A.thread[j->worker], PLAT_PRIO_NORMAL);
+        return;
+    }
+    if (urgent && A.head != j) {
+        Job *q = A.head;
+        while (q && q->next != j) q = q->next;
+        if (q) {
+            if (!(q->next = j->next)) A.tail = q;
+            j->next = A.head;
+            A.head = j;
+            plat_cond_signal(&work_cv);
+        }
     }
 }
 
@@ -2723,7 +2747,7 @@ static VkPipeline graphics(const VkPipeState *s, const VkPipeInfo **info, int as
         }
     }
     if (p && p->building && !p->info.pipeline) {
-        promote(p);
+        promote(p, wait_ms != 0);
         uint64_t p0 = wait_ms ? perf_begin() : 0;   // the wait counts as the render thread's pipeline time
         double now;
         while (p->building && !p->info.pipeline && wait_ms && (now = now_ms()) < end)

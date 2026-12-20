@@ -742,12 +742,13 @@ static uint64_t pace(uint64_t *target, uint64_t now, uint64_t period) {
     return 0;
 }
 
+// High-resolution timer to 1 ms before deadline, then yield: Windows Sleep(ms) overshoots by 0.5-1.8 ms.
 static void sleep_until(uint64_t deadline) {
     for (;;) {
         uint64_t now = kern_now_ns();
         if (now >= deadline) return;
         uint64_t d = deadline - now;
-        if (d >= 2000000) plat_sleep_ms((uint32_t)(d / 1000000 - 1));
+        if (d > 1500000) plat_wait_ns(d - 1000000);
         else plat_yield();
     }
 }

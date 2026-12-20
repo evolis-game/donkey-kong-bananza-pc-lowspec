@@ -389,9 +389,16 @@ void frame_step_present(uint64_t display_ns, int interval) {
             if (dt > STEP_MAX_S) dt = STEP_MAX_S;
             samples[sample_next++ % STEP_SAMPLES] = dt;
             if (sample_count < STEP_SAMPLES) sample_count++;
-            double sum = 0;
-            for (unsigned i = 0; i < sample_count; i++) sum += samples[i];
-            step = sum / sample_count;
+            double sum = 0, lo = samples[0], hi = samples[0];
+            for (unsigned i = 0; i < sample_count; i++) {
+                double s = samples[i];
+                sum += s;
+                if (s < lo) lo = s;
+                if (s > hi) hi = s;
+            }
+            // Trimmed mean (drop 1 min and 1 max once 3+ samples exist) rejects isolated 1-frame spikes/bursts
+            // so a single hiccup does not rubber-band simulation speed / dkb_rate for the next 5 frames.
+            step = sample_count >= 3 ? (sum - lo - hi) / (sample_count - 2) : sum / sample_count;
             step_store((float)step);
         }
     }
