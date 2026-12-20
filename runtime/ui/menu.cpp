@@ -49,6 +49,7 @@ void vk_queue_unlock(void);
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 int res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
+double frame_step_match_hz(void);
 int frame_step_realtime(void);
 int rt_patch_set(const char *name);
 extern const int rt_game_version;
@@ -636,18 +637,20 @@ static void row_game_lang(void) {
 // The frame limit (frame_rate.c): unset, the older fps60 = 0 still means 30. The monitor choice shows the rate it gives.
 static void row_fps_limit() {
     // 40 and 45: the Steam Deck's screen runs at 40 to 60 Hz (the OLED to 90); 40 divides 40 and 120 Hz evenly
-    static const char *const vals[] = {"30", "40", "45", "60", "90", "120", "144", "display", "unlimited"};
+    static const char *const vals[] = {"30", "40", "45", "60", "90", "120", "144", "display", "match", "unlimited"};
     static const UiTextId ids[] = {UI_MENU_FPS_30, UI_MENU_FPS_40,  UI_MENU_FPS_45,  UI_MENU_FPS_60,
                                    UI_MENU_FPS_90, UI_MENU_FPS_120, UI_MENU_FPS_144, UI_MENU_FPS_DISPLAY,
-                                   UI_MENU_FPS_UNLIMITED};
+                                   UI_MENU_FPS_MATCH, UI_MENU_FPS_UNLIMITED};
     enum { N = sizeof vals / sizeof *vals };
     const char *names[N];
     for (int i = 0; i < N; i++) names[i] = menu_text(ids[i]);
-    static char display[64];
+    static char display[64], match[64];
     double hz = gfx_window_refresh_hz();
     if (hz > 0) {
         snprintf(display, sizeof display, menu_text(UI_MENU_FPS_DISPLAY_HZ), hz);
-        names[N - 2] = display;
+        names[N - 3] = display;
+        snprintf(match, sizeof match, menu_text(UI_MENU_FPS_MATCH_HZ), frame_step_match_hz());
+        names[N - 2] = match;
     }
     if (!rt_game_version && !frame_step_realtime()) opt_disable_next(UI_MENU_FPS_NEEDS_REALTIME);   // Bananza follows the game's own timing
     const char *set = cfg_get("TOTK_FPS_LIMIT"), *old = cfg_get("TOTK_FPS60");
@@ -735,6 +738,11 @@ static void rows_render_options(const MenuTarget &target) {
     opt_slider("TOTK_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
     static const UiTextId smaa[] = {UI_MENU_OFF, UI_MENU_SMAA_LOW, UI_MENU_SMAA_MEDIUM, UI_MENU_SMAA_HIGH};
     opt_choice("TOTK_SMAA", UI_MENU_SMAA, smaa, 4, UI_MENU_SMAA_DESC);
+    if (!rt_game_version) {   // romfs.c draw_overlay, at the next start
+        static const char *const dd[] = {"50", "75", "100", "150", "200"};
+        static const char *const dn[] = {"50 %", "75 %", "100 %", "150 %", "200 %"};
+        opt_choice_list("TOTK_DRAW_DISTANCE", UI_MENU_DRAW_DISTANCE, dd, dn, 5, UI_MENU_DRAW_DISTANCE_DESC);
+    }
     if (rt_patch_set("fov") >= 0)
         opt_slider("TOTK_FOV", UI_MENU_FOV, 70, 140, UI_MENU_FOV_DESC, 5, "%.0f %%");
 }

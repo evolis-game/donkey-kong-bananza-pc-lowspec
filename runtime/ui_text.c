@@ -122,6 +122,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_SMAA] = "Anti-aliasing (SMAA)",
     [UI_MENU_SMAA_DESC] = "Smooths jagged edges in the game image and HUD. Higher settings use more GPU time.",
     [UI_MENU_SMAA_LOW] = "Low", [UI_MENU_SMAA_MEDIUM] = "Medium", [UI_MENU_SMAA_HIGH] = "High",
+    [UI_MENU_DRAW_DISTANCE] = "Decoration distance",
+    [UI_MENU_DRAW_DISTANCE_DESC] = "How far grass, weeds, flowers and small rocks are drawn. Lower is lighter on the CPU and GPU (50 %: about 40 % fewer draws), with decoration appearing nearer; higher shows it farther.\n\nApplies after a restart.",
     [UI_MENU_COLOR] = "Color",
     [UI_MENU_COLOR_PRESET] = "Color profile",
     [UI_MENU_COLOR_PRESET_DESC] = "Game default uses the original colors.\nVivid (OLED) boosts contrast and color.\n"
@@ -159,6 +161,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Monitor refresh", [UI_MENU_FPS_DISPLAY_HZ] = "Monitor refresh (%.0f Hz)",
+    [UI_MENU_FPS_MATCH] = "Match monitor", [UI_MENU_FPS_MATCH_HZ] = "Match monitor (%.0f FPS)",
     [UI_MENU_FPS_UNLIMITED] = "Unlimited",
     [UI_MENU_FPS_NEEDS_REALTIME] = "Enable \"Allow higher frame rates\" and restart",
     [UI_MENU_REALTIME] = "Game speed follows the clock",
@@ -465,6 +468,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SMAA_DESC] = "Сглаживает лесенки на готовой картинке после масштабирования под окно и до отрисовки этого "
                           "меню. Интерфейс игры тоже сглаживается. Чем выше качество, тем больше нагрузка на GPU.",
     [UI_MENU_SMAA_LOW] = "Низкое", [UI_MENU_SMAA_MEDIUM] = "Среднее", [UI_MENU_SMAA_HIGH] = "Высокое",
+    [UI_MENU_DRAW_DISTANCE] = "Дальность декораций",
+    [UI_MENU_DRAW_DISTANCE_DESC] = "Как далеко рисуются трава, сорняки, цветы и мелкие камни. Меньше — легче для CPU и GPU (50 %: примерно на 40 % меньше вызовов отрисовки), декорации появляются ближе; больше — видны дальше.\n\nПрименяется после перезапуска.",
     [UI_MENU_COLOR] = "Цвет",
     [UI_MENU_COLOR_PRESET] = "Цветовой профиль",
     [UI_MENU_COLOR_PRESET_DESC] = "Задаёт четыре значения ниже. «Яркий»: больше контраста и насыщенности, тени немного "
@@ -504,6 +509,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
     [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "Частота экрана", [UI_MENU_FPS_DISPLAY_HZ] = "Частота экрана (%.0f Гц)",
+    [UI_MENU_FPS_MATCH] = "Кратно частоте экрана", [UI_MENU_FPS_MATCH_HZ] = "Кратно частоте экрана (%.0f FPS)",
     [UI_MENU_FPS_UNLIMITED] = "Без ограничения",
     [UI_MENU_FPS_NEEDS_REALTIME] = "Разрешите высокий FPS и перезапустите игру",
     [UI_MENU_REALTIME] = "Скорость игры по часам",

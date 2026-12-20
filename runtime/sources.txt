@@ -24,6 +24,8 @@ dkb_camera.c
 dkb_wide.c
 dlss_mv_spv.h
 dpi_probe_win.c
+draw_distance.c
+draw_distance.h
 excl.c
 fg_flow_spv.h
 fg_luma_spv.h

@@ -3515,9 +3515,9 @@ void vk_pipeline_stats(VkPipeStats *s) {
 
 static PlatMutex save_lock = PLAT_MUTEX_INIT;   // one cache save at a time; shutdown takes it to destroy the cache
 
-void vk_pipeline_save(void) {
+static int pipeline_save(int try_only, int log_stats) {
     if (P.ready) keys_flush();
-    if (P.ready && P.gpl) {
+    if (log_stats && P.ready && P.gpl) {
         rt_log("vk_pipeline: gpl: %llu fast links (%llu by workers; avg %.2f ms, max %.2f ms, %llu failed), %llu draws "
                "lookups found shader libraries missing (left to a worker), %llu optimised pipelines swapped in (%llu queued "
                "low after their fast link), %llu drawing-thread links over 5 ms; %llu waiting draws built their libraries "
@@ -3541,39 +3541,86 @@ void vk_pipeline_save(void) {
                    (unsigned long long)P.g.pre_used[LIB_FS], (unsigned long long)LB.cs_draw);
     }
     gfx_shader_record_flush(1);
-    if (!P.ready || !P.cache || !P.cache_path[0]) return;
+    if (!P.ready || !P.cache || !P.cache_path[0]) return 1;
     // Not under P.lock: the driver synchronises P.cache, and holding P.lock through the copy and the file write (about
     // 60 ms on the 1.4.3 fight) stopped every pipeline lookup of the replay, a freeze at each 20 s autosave.
     plat_mutex_lock(&save_lock);
     if (!P.cache) {   // vk_pipeline_shutdown destroyed it
         plat_mutex_unlock(&save_lock);
-        return;
+        return 1;
+    }
+    if (try_only) {
+        if (!plat_mutex_trylock(&cache_lock)) {   // a build is in flight: retry later without stalling workers
+            plat_mutex_unlock(&save_lock);
+            return 0;
+        }
+    } else {
+        plat_mutex_lock(&cache_lock);
     }
     size_t size = 0;
     void *data = NULL;
-    plat_mutex_lock(&cache_lock);
-    int got = P.cache && vkGetPipelineCacheData(P.device, P.cache, &size, NULL) == VK_SUCCESS && size &&
-              (data = malloc(size)) && vkGetPipelineCacheData(P.device, P.cache, &size, data) == VK_SUCCESS;
+    uint64_t t0 = qpc();
+    int got = P.cache && vkGetPipelineCacheData(P.device, P.cache, &size, NULL) == VK_SUCCESS && size;
+    uint64_t t1 = qpc(), t2 = t1;
+    if (got && (data = malloc(size))) {
+        t2 = qpc();
+        got = vkGetPipelineCacheData(P.device, P.cache, &size, data) == VK_SUCCESS;
+    } else {
+        got = 0;
+    }
+    uint64_t t3 = qpc();
     plat_mutex_unlock(&cache_lock);
+    if (got && (rt_trace & RT_TRACE_PERF))
+        rt_log("vk_pipeline: cache copied for the save: %.1f MiB in %.1f ms%s", size / 1048576.0,
+               ((t1 - t0) + (t3 - t2)) / 1e6, try_only ? " (autosave)" : "");
     if (got && !plat_file_write_atomic(P.cache_path, data, size)) rt_log("vk_pipeline: cannot write %s", P.cache_path);
     free(data);
     plat_mutex_unlock(&save_lock);
+    return 1;
+}
+
+// Exit save: under cache_lock (needed for Intel igvk64.dll safety) a build in flight can stall shutdown for minutes (#3).
+// Try for up to 5 s without blocking new builds; otherwise keep what the last autosave already wrote.
+void vk_pipeline_save(void) {
+    plat_xchg32(&LB.stop, 1);
+    for (int i = 0; i < 50; i++) {
+        if (pipeline_save(1, i == 0)) return;
+        plat_sleep_ms(100);
+    }
+    rt_log("vk_pipeline: exit: a pipeline build still runs after 5 s; the cache file stays as the last autosave left it");
 }
 
 // The game never shuts the device down (boot.c and the window end the process), so the cache is saved while it
-// runs: at most every 20 s, and only after new pipelines were built. New pipeline keys are appended every 2 s.
+// runs: at most every 20 s, and only after new pipelines or stage libraries were built. New pipeline keys are appended
+// every 2 s. The save waits until nothing was built for TOTK_PCACHE_QUIET ms (default 3000; 0 saves immediately), or
+// 2 minutes after the first build since the last save, so vkGetPipelineCacheData never stalls mid-burst.
 static void autosave_once(void) {
-    static uint64_t last_n, last_ms, last_keys;
+    static uint64_t last_n, last_ms, last_keys, seen_n, seen_ms, burst_ms;
+    static int quiet = -1;
     if (!P.ready) return;
     uint64_t now = plat_now_ms();
     if (*(volatile uint32_t *)&K.pend_n && now - last_keys >= 2000) last_keys = now, keys_flush();
     gfx_shader_record_flush(0);
-    if (now - last_ms < 20000) return;
     VkPipeStats s;
     vk_pipeline_stats(&s);
-    if (s.graphics + s.compute == last_n) return;
-    last_n = s.graphics + s.compute, last_ms = now;
-    vk_pipeline_save();
+    plat_mutex_lock_shared(&P.lock);
+    uint64_t n = s.graphics + s.compute + P.g.lib_n[LIB_PR] + P.g.lib_n[LIB_FS];
+    plat_mutex_unlock_shared(&P.lock);
+    if (quiet < 0) {
+        const char *e = cfg_get("TOTK_PCACHE_QUIET");
+        quiet = e && *e ? atoi(e) : 3000;
+        if (quiet < 0) quiet = 0;
+        if (quiet != 3000)
+            rt_log("vk_pipeline: the cache autosave waits %d ms without a new pipeline (TOTK_PCACHE_QUIET)", quiet);
+    }
+    if (n != seen_n) {
+        if (!burst_ms) burst_ms = now;
+        seen_n = n, seen_ms = now;
+    }
+    if (now - last_ms < 20000 || n == last_n) return;
+    if (now - seen_ms < (uint64_t)quiet && now - burst_ms < 120000) return;
+    if (!pipeline_save(1, 1)) return;   // a build is in flight under cache_lock; retry on the next tick
+    last_n = n, last_ms = now, burst_ms = 0;
 }
 
 // On its own thread: the save (vkGetPipelineCacheData and the file write, about 60 ms) and the key appends (a flush to

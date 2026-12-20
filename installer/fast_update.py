@@ -123,6 +123,32 @@ def relink_exe(dest: Path, patch_dir: Path, clang: Path, deps_lib: Path, sysroot
     rt_cache = cache / 'runtime'
     if not rt_cache.is_dir():
         raise RuntimeError(f'Missing runtime object cache: {rt_cache}')
+
+    # Recompile romfs.c automatically when source headers are shipped (enables new RomFS features like draw_distance on updates).
+    romfs_cfg = cache / 'romfs_config.h'
+    romfs_src = patch_dir / 'romfs.c' if (patch_dir / 'romfs.c').is_file() else patch_dir / 'rt_src' / 'romfs.c'
+    if romfs_cfg.is_file() and romfs_src.is_file():
+        romfs_new = rt_cache / 'romfs.o.new'
+        rcmd = [str(clang)]
+        if os.name != 'nt' and sysroot and sysroot.is_dir():
+            rcmd += ['--target=x86_64-linux-gnu', f'--sysroot={sysroot}']
+        rcmd += ['-O3', '-fno-strict-aliasing']
+        if os.name == 'nt':
+            rcmd.append('-D_WIN32_WINNT=0x0A00')
+        rcmd += ['-I', str(romfs_src.parent), '-I', str(cache)]
+        deps_inc = deps_lib.parent / 'include' if deps_lib else None
+        if deps_inc and deps_inc.is_dir():
+            rcmd += ['-I', str(deps_inc)]
+        rcmd += ['-c', str(romfs_src), '-o', str(romfs_new)]
+        try:
+            subprocess.run(rcmd, check=True, creationflags=_NO_WINDOW)
+            os.replace(romfs_new, rt_cache / 'romfs.o')
+            print('Recompiled romfs.o...')
+        except (subprocess.CalledProcessError, OSError) as exc:
+            if romfs_new.exists():
+                romfs_new.unlink()
+            print(f'Warning: could not recompile romfs.c ({exc}); keeping cached romfs.o')
+
     for obj in sorted(rt_cache.glob('*.o')):
         if obj.name in ('modules.o', 'romfs.o', 'patches.o', 'ov_zstd.o'):
             objs.append(obj)
@@ -131,7 +157,7 @@ def relink_exe(dest: Path, patch_dir: Path, clang: Path, deps_lib: Path, sysroot
     if not lib.is_file():
         raise RuntimeError(f'Missing libtotkrt.a in patch: {lib}')
     totk_o = patch_dir / 'totk.o'
-    if os.name == 'nt' and totk_o.is_file():
+    if os.name == 'nt' and totk_o.is_file() and b'totk.o/' not in lib.read_bytes():
         objs.append(totk_o)
 
     exe_name = 'dkb.exe' if os.name == 'nt' else 'dkb'

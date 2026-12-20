@@ -1298,7 +1298,15 @@ static void gpu_written_entry(Tex *e) {
         if (f > e->wr_fence) e->wr_fence = f;
         if (e->pub.mirrored) {
             e->gpu_dirty = 1;
-            storage_rewritten(e, 0, &e->gpu_gen);   // CPU writes up to here are older than this render
+            // Stamp from this submission's write-watch snapshot (TOTK_GPU_WRITE_SNAP, default 1): avoids ~3,700 per-render
+            // write-watch queries (~26 ms spike) when opening/closing the map in Bananza (#661).
+            static int snap_on = -1;
+            if (snap_on < 0) {
+                const char *s = cfg_get("TOTK_GPU_WRITE_SNAP");
+                snap_on = !(s && !strcmp(s, "0"));
+            }
+            if (snap_on) vk_mem_changed_snap(e->pub.addr, e->t.L.size, 0, submit_epoch, &e->gpu_gen);
+            else storage_rewritten(e, 0, &e->gpu_gen);
             if (wb_exact < 0) wb_exact = cfg_bool("TOTK_WB_EXACT");
             if (wb_exact && !e->snap && e->t.L.size <= SNAP_MAX && fills_no_page(e) && !(e->snap = malloc(SNAP_MAX)))
                 rt_fatal("vk: out of memory for a texture's storage copy");

@@ -5,8 +5,8 @@
 
 [frame rate]
 # Frame rate limit: 30, 40, 45, 60, 90, 120, 144, any whole rate from 30 to 360, display (the refresh rate of the
-# window's monitor) or unlimited (no wait; with vk_present = fifo the monitor still caps it). Above 60 and unlimited
-# are experimental and need realtime = 1. Changes while the game runs take effect at once.
+# window's monitor), match (the monitor's rate divided evenly up to 120, e.g. 72 fps on 144 Hz) or unlimited (no wait;
+# with vk_present = fifo the monitor still caps it). Above 60 and unlimited are experimental and need realtime = 1.
 fps_limit = 60
 # Older key, read only while fps_limit is unset: fps60 = 0 means a limit of 30.
 # fps60 = 1
@@ -187,6 +187,9 @@ sharpness = 40
 # the window (FSR or bilinear) and before the menu is drawn, so the game's HUD is smoothed as well. Changes while the game
 # runs take effect at once.
 smaa = off
+# Decoration draw distance in percent (25 to 400; 100 = game default). At 50, grass/flowers/small rocks draw ~40% fewer
+# objects per frame for a large CPU+GPU boost on low-spec PCs and handhelds. Takes effect at the next start.
+# draw_distance = 100
 # Frame generation (experimental, Donkey Kong Bananza only): off (the default), 2x, or 3x. At 2x/3x frames are made between the game's, from their
 # motion, and shown first, then the game's own frame half a frame later, so a game at 30 fps is shown at 60. The menu
 # overlay is drawn on every shown frame and is never interpolated. No frame is made after a gap of over 100 ms, when the

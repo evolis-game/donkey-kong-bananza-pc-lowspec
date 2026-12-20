@@ -206,20 +206,26 @@ int frame_step_realtime(void) { return step_word != NULL; }
 #define LIMIT_MIN_HZ 20
 #define LIMIT_MAX_HZ 360
 #define LIMIT_NONE (-2)   // limit_hz for unlimited; 0 is display and -1 is "not read yet"
+#define LIMIT_MATCH (-3)  // limit_hz for match
 static int fps60_set = -2;
 static unsigned limit_seen;
 static int limit_read;
-static int limit_hz = -1;   // 0: display; LIMIT_NONE: unlimited; -1 before the first read
+static int limit_hz = -1;   // 0: display; LIMIT_NONE: unlimited; LIMIT_MATCH: match; -1 before the first read
+
+// "match": the monitor's rate divided by the smallest whole number that brings it to 120 or below, so every frame stays
+// on screen for the same number of refreshes (144 Hz -> 72 fps, 165 Hz -> 82.5, 240 Hz -> 120, 60/120 Hz unchanged).
+static double match_hz(double refresh) { return refresh / ceil(refresh / 120.0 - 1e-6); }
 
 static int limit_parse(void) {
     const char *e = cfg_get("TOTK_FPS_LIMIT"), *old = cfg_get("TOTK_FPS60");
     if (!e || !*e) return old && !strcmp(old, "0") ? 30 : 60;
     if (!strcmp(e, "display")) return 0;
     if (!strcmp(e, "unlimited")) return LIMIT_NONE;
+    if (!strcmp(e, "match")) return LIMIT_MATCH;
     char *end;
     long n = strtol(e, &end, 10);
     if (!*end && n >= LIMIT_MIN_HZ && n <= LIMIT_MAX_HZ) return (int)n;
-    rt_log("frame rate: TOTK_FPS_LIMIT=%s is not 20..360, display or unlimited; 60", e);
+    rt_log("frame rate: TOTK_FPS_LIMIT=%s is not 20..360, display, match or unlimited; 60", e);
     return 60;
 }
 
@@ -237,7 +243,7 @@ static void frame_limit_live(void) {
         if (!step_word) rt_log("frame rate: unlimited needs the real-time step (TOTK_REALTIME=1); 60 fps");
         else rt_log("frame rate: no limit (unlimited)%s", strcmp(cfg_value("TOTK_VK_PRESENT"), "fifo") ? "" :
                     "; TOTK_VK_PRESENT=fifo still caps it at the monitor's rate, use mailbox or immediate");
-    } else if ((hz > 60 || hz == 0) && !step_word)
+    } else if ((hz > 60 || hz == 0 || hz == LIMIT_MATCH) && !step_word)
         rt_log("frame rate: limits above 60 need the real-time step (TOTK_REALTIME=1); 60 fps");
     else if (hz && hz < 60 && no_table && !rt_game_version)
         rt_log("frame rate: this game version has no real-time frame-rate support in this build; limit %d fps cannot be held", hz);
@@ -245,6 +251,9 @@ static void frame_limit_live(void) {
         // Bananza's own controller picks the present interval and the pacer follows it, so a lower limit is not held
         // without the real-time step (issue #118: a 30 fps limit still ran at 60).
         rt_log("frame rate: limit %d fps needs the real-time step (DKB_REALTIME=1, 'Allow higher frame rates'); the game keeps its own timing", hz);
+    else if (hz == LIMIT_MATCH)
+        rt_log("frame rate: limit at the monitor's refresh rate divided evenly to 120 fps at most (%.3f Hz now)",
+               gfx_window_refresh_hz());
     else if (hz) rt_log("frame rate: limit %d fps", hz);
     else if (gfx_window_refresh_hz() > 0) rt_log("frame rate: limit at the monitor's refresh rate (%.3f Hz now)", gfx_window_refresh_hz());
     else rt_log("frame rate: limit at the monitor's refresh rate (60 until the window measures it)");
@@ -255,17 +264,24 @@ uint64_t frame_step_cap_ns(void) {
     if (limit_hz == LIMIT_NONE && step_word) return 0;   // pace() presents at once
     double hz = limit_hz > 0 ? limit_hz : gfx_window_refresh_hz();
     if (hz < LIMIT_MIN_HZ) hz = 60;   // display rate unknown (no window yet)
+    if (limit_hz == LIMIT_MATCH) hz = match_hz(hz);
     if (hz > LIMIT_MAX_HZ) hz = LIMIT_MAX_HZ;
     return (uint64_t)(1e9 / hz + 0.5);
+}
+
+double frame_step_match_hz(void) {
+    double r = gfx_window_refresh_hz();
+    return match_hz(r < LIMIT_MIN_HZ ? 60 : r);
 }
 
 // The frame rate the limit gives, for the performance overlay: the setting, the monitor's rate for "display", 0 for unlimited, 60 at
 // most without the real-time step; 0 before the first frame read the setting.
 double frame_step_limit_hz(void) {
     int hz = limit_hz;
-    if (hz < 0) return 0;   // not read yet, or unlimited: the overlay shows no limit
-    double r = hz ? hz : gfx_window_refresh_hz();
+    if (hz < 0 && hz != LIMIT_MATCH) return 0;   // not read yet, or unlimited: the overlay shows no limit
+    double r = hz > 0 ? hz : gfx_window_refresh_hz();
     if (r < LIMIT_MIN_HZ) r = 60;
+    if (hz == LIMIT_MATCH) r = match_hz(r);
     return !step_word && r > 60 ? 60 : r > LIMIT_MAX_HZ ? LIMIT_MAX_HZ : r;
 }
 

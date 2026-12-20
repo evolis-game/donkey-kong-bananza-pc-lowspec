@@ -63,6 +63,13 @@ def build_patch_zip(repo: Path, setup_base: Path, lib: Path, totk_o: Path, dest_
             p = setup_base / 'bin' / name
             if p.is_file():
                 zf.write(p, name)
+        rt_dir = repo / 'runtime'
+        zf.write(rt_dir / 'romfs.c', 'rt_src/romfs.c')
+        for hdr in sorted(rt_dir.glob('*.h')):
+            if not hdr.name.endswith('_spv.h'):
+                zf.write(hdr, f'rt_src/{hdr.name}')
+        for hdr in sorted((rt_dir / 'platform').glob('*.h')):
+            zf.write(hdr, f'rt_src/platform/{hdr.name}')
         zf.writestr('VERSION', version + '\n')
     print(f'Created patch zip: {dest_zip} ({dest_zip.stat().st_size / 1024**2:.1f} MB)')
 
